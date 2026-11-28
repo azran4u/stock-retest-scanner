@@ -314,6 +314,7 @@ export class ChartView {
     this.volMa.setData(ma);
     const n = bars.length;
     this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - visible), to: n + 6 });
+    this.revealLongs = true; // entries / stages daily: reveal the shifted trade box after setDrawings (t458u)
     this.lastKey = '';
   }
 
@@ -466,16 +467,32 @@ export class ChartView {
   private revealLongsNow() {
     const n = this.bars.length, ts = this.chart.timeScale(), lr = ts.getVisibleLogicalRange();
     if (!n || !lr) return;
-    let need = -Infinity;
+    const W = this.paneW();
+    let to = +lr.to, boxBars = 0;
     for (const d of this.drawings) if (d.kind === 'long') {
       const sp = this.longDisplaySpan(d);
-      // show at least ~18% of the view (min 8 weekly / 12 daily bars) of the box, so its price labels fit inside it
-      if (sp.e >= n - 1) need = Math.max(need, sp.s + Math.min(sp.e - sp.s, Math.max(this.weekly ? 8 : 12, 0.18 * (+lr.to - +lr.from))) + 1);
+      // show the shifted box (min 8 weekly / 12 daily bars) so its price labels fit on its right edge
+      if (sp.e >= n - 1) {
+        const show = Math.min(sp.e - sp.s, Math.max(this.weekly ? 8 : 12, 0.18 * (+lr.to - +lr.from)));
+        boxBars = Math.max(boxBars, show);
+        to = Math.max(to, sp.s + show + 1);
+      }
     }
     const xs = this.expertTradeSpan();
-    if (xs) need = Math.max(need, xs.e + 1);
+    if (xs) to = Math.max(to, xs.e + 1);
     this.revealLongs = false;
-    if (need > +lr.to && +lr.to >= n - 1) ts.setVisibleLogicalRange({ from: +lr.from, to: need });
+    if (!(to > +lr.to || boxBars > 0) || +lr.to < n - 1) return;
+    let from = +lr.from;
+    // if the box would be narrower than ~100px, zoom in from the left (one-shot; later pans are his)
+    if (boxBars > 0 && W > 0) {
+      const minBoxPx = Math.min(140, Math.max(88, 0.18 * W));
+      const vis = to - from;
+      if (vis > 0 && (boxBars / vis) * W < minBoxPx) {
+        const needVis = Math.max(boxBars + 4, (boxBars * W) / minBoxPx);
+        from = to - needVis;
+      }
+    }
+    if (to !== +lr.to || from !== +lr.from) ts.setVisibleLogicalRange({ from, to });
   }
   /** Anchor dates for a long (what gets persisted when a legacy row without anchors is edited): where it is drawn. */
   longAnchor(d: Drawing): { t_start: string | null; t_end: string | null } {
@@ -495,6 +512,15 @@ export class ChartView {
   }
   private paneW(): number { return this.chart.timeScale().width(); }
   private paneH(): number { return this.chart.paneSize(0).height; }
+  private labelCtx: CanvasRenderingContext2D | null = null;
+  /** Exact pixel width of a trade-bar label (so the background rect matches the text, including Hebrew glyphs). */
+  private measureLabel(text: string, fs: number, weight = '600'): number {
+    if (!this.labelCtx) this.labelCtx = document.createElement('canvas').getContext('2d');
+    const ctx = this.labelCtx;
+    if (!ctx) return Math.ceil(text.length * fs * 0.62);
+    ctx.font = `${weight} ${fs}px -apple-system, Arial, sans-serif`;
+    return Math.ceil(ctx.measureText(text).width);
+  }
 
   // ---- rendering ----
   private renderIfChanged() {
@@ -656,13 +682,6 @@ export class ChartView {
         s += box(x1, x2, this.Y(d.entry), this.Y(d.target), broken ? 'rgba(120,123,134,.10)' : 'rgba(38,166,154,.22)', broken ? '#787b86' : '#26a69a', dash).replace('stroke-width="1"', `stroke-width="${sw}"`);
         s += box(x1, x2, this.Y(d.stop), this.Y(d.entry), broken ? 'rgba(120,123,134,.14)' : 'rgba(239,83,80,.22)', broken ? '#787b86' : '#ef5350', dash).replace('stroke-width="1"', `stroke-width="${sw}"`);
         s += line(x1, x2, this.Y(d.entry), '#d1d4dc');
-        const q = rr(d.entry, d.stop, d.target);
-        const riskAmt = d.entry != null && d.stop != null ? Math.abs(+d.entry - +d.stop) : 0;
-        const shares = riskAmt > 0 ? Math.floor((this.riskUsd || 55) / riskAmt) : 0;
-        const rrTxt = pre + 'R:R ' + (q != null ? q.toFixed(2) : '—') + (riskAmt > 0 ? ` · ${shares} מניות` : '');
-        s += tag(x2 - 4, this.Y(d.target), rrTxt, sel ? '#26a69a' : '#2a2e39', d.id);
-        const yt0 = this.Y(d.target);
-        if (yt0 != null) { const w = rrTxt.length * 6.4 + 12; obst.push({ x: Math.max(2, Math.min(W - w - 2, x2 - 4 - w)), y: yt0 - 9, w, h: 18 }); }
         if (sel && this.editable) {
           // price handles in the visible middle of the box; time handles on the box edges, mid-height of the
           // green box (not on the entry line, so they never cover the Entry handle on a narrow box)
@@ -675,7 +694,7 @@ export class ChartView {
           if (xs >= -10 && xs <= W + 10) handle(d.id, 't_start', Math.max(6, Math.min(W - 6, xs)), ty, '#d1d4dc');
           if (x2 > 0 && x2 < W) handle(d.id, 't_end', x2, ty, '#d1d4dc');
         }
-        s += this.longLabels(d, x1, W, H, obst, hit);
+        s += this.longLabels(d, x1, x2, W, H, psW, obst, hit);
       } else if (d.kind === 'line') {
         const y = this.Y(d.entry ?? d.zone_top);
         const lm = (d as any).meta; // stages page (Eyal 2026-11-14): labelled support / resistance lines, tap anywhere to select
@@ -764,58 +783,99 @@ export class ChartView {
     return nextSvg + out; // past reports painted last: on top of a pinned next marker they overlap
   }
 
-  /** TP / Entry / SL price labels on a long. Each label tries a few slots (inside the box next to its edge, the other
-   *  side of the edge, then right of the handles / left of the box) and a smaller font / shorter text, and takes the
-   *  first slot that overlaps no handle, tag or other label. */
-  private longLabels(d: Drawing, x1: number, W: number, H: number, obst: { x: number; y: number; w: number; h: number }[],
+  /** Trade-bar labels (Eyal t458u): TradingView-style — compact single-line tags on the RIGHT of the position
+   *  rectangle (inside it, or in the price-axis area just past it). Never to the left of the box / over candles.
+   *  Background width is measured from the text. direction=ltr so an RTL page cannot shift the glyphs off the rect.
+   *  Thin zones stack vertically. R:R + shares sit inside the box at the entry line. */
+  private longLabels(d: Drawing, x1: number, x2: number, W: number, H: number, psW: number,
+    obst: { x: number; y: number; w: number; h: number }[],
     hit: (a: any, b: any) => boolean): string {
     if (d.entry == null) return '';
     const E = +d.entry, ye = this.Y(E), yt = this.Y(d.target), ys = this.Y(d.stop);
-    const m = (x: number) => '$' + x.toFixed(2);
-    const pct = (x: number) => (E > 0 ? (x / E * 100).toFixed(1) + '%' : '');
-    type L = { cls: string; color: string; full: string; short: string; edge: number | null; first: 'above' | 'below' };
-    const labels: L[] = [];
     const isShort = d.stop != null && +d.stop > E;
+    const m = (x: number) => '$' + x.toFixed(2);
+    const pct = (x: number) => (E > 0 ? (Math.abs(x) / E * 100).toFixed(1) + '%' : '');
+    const padX = 5, padY = 2, gap = 2, fs = 9;
+    const rightBound = W + psW;
+    const broken = !!(d as any).broken;
+    const bot = d.source === 'bot';
+    const expert = bot && !!(d as any).meta?.expert;
+    const pre = broken ? 'שלך · נשבר ' : d.source === 'tv' ? 'TV ' : expert ? 'מומחים ' : bot ? 'BOT ' : '';
+    const q = rr(d.entry, d.stop, d.target);
+    const riskAmt = d.stop != null ? Math.abs(E - +d.stop) : 0;
+    const shares = riskAmt > 0 ? Math.floor((this.riskUsd || 55) / riskAmt) : 0;
+    const rrFull = `${pre}R:R ${q != null ? q.toFixed(2) : '—'}${riskAmt > 0 ? ` · ${shares} מניות` : ''}`;
+    const rrShort = `R:R ${q != null ? q.toFixed(2) : '—'}${shares ? ` · ${shares}` : ''}`;
+    // insideSign +1 = prefer below the line (larger y); -1 = prefer above. Prefer the inside of each zone.
+    type L = { cls: string; color: string; full: string; short: string; edge: number | null; insideSign: 1 | -1 };
+    const labels: L[] = [];
+    const targetRoom = (yt != null && ye != null) ? Math.abs(ye - yt) : 0;
+    const stopRoom = (ys != null && ye != null) ? Math.abs(ye - ys) : 0;
+    const rrSign: 1 | -1 = isShort ? (targetRoom >= stopRoom ? 1 : -1) : (targetRoom >= stopRoom ? -1 : 1);
+    labels.push({ cls: 'lbl-rr', color: '#d1d4dc', full: rrFull, short: rrShort, edge: ye, insideSign: rrSign });
     if (d.target != null) {
       const g = isShort ? (E - +d.target) : (+d.target - E);
-      labels.push({ cls: 'lbl-tp', color: '#5fd4c6', full: `TP ${m(+d.target)} (${g >= 0 ? '+' : '-'}${m(Math.abs(g))}, ${pct(g)})`, short: `TP ${m(+d.target)}`, edge: yt, first: isShort ? 'above' : 'below' });
+      labels.push({ cls: 'lbl-tp', color: '#5fd4c6', full: `TP ${m(+d.target)} (${g >= 0 ? '+' : '-'}${m(Math.abs(g))}, ${pct(g)})`, short: `TP ${m(+d.target)}`, edge: yt, insideSign: isShort ? -1 : 1 });
     }
-    labels.push({ cls: 'lbl-entry', color: '#d1d4dc', full: `${isShort ? 'Sell-Stop' : 'Entry'} ${m(E)}`, short: `E ${m(E)}`, edge: ye, first: isShort ? 'below' : 'above' });
+    labels.push({ cls: 'lbl-entry', color: '#d1d4dc', full: `${isShort ? 'Sell-Stop' : 'Entry'} ${m(E)}`, short: `E ${m(E)}`, edge: ye, insideSign: isShort ? 1 : -1 });
     if (d.stop != null) {
-      const r = isShort ? (+d.stop - E) : (E - +d.stop);
-      labels.push({ cls: 'slsz', color: '#ff8a87', full: `SL ${m(+d.stop)} (${r >= 0 ? '−' : '+'}${m(Math.abs(r))}, ${pct(r)})`, short: `SL ${m(+d.stop)}`, edge: ys, first: isShort ? 'below' : 'above' });
+      const rsk = isShort ? (+d.stop - E) : (E - +d.stop);
+      labels.push({ cls: 'slsz', color: '#ff8a87', full: `SL ${m(+d.stop)} (−${m(Math.abs(rsk))}, ${pct(rsk)})`, short: `SL ${m(+d.stop)}`, edge: ys, insideSign: isShort ? 1 : -1 });
     }
-    const variants = [{ fs: 10.5, cw: 6.1, k: 'full' }, { fs: 9, cw: 5.3, k: 'full' }, { fs: 9, cw: 5.3, k: 'short' }] as const;
+    const xFor = (w: number): number[] => {
+      const inside = x2 - 6 - w;
+      const axis = x2 + 4;
+      const xs: number[] = [];
+      if (inside >= x1 + 3) xs.push(inside);
+      if (axis + w <= rightBound - 2) xs.push(axis);
+      // last resort: as far right as possible, never left of the box (never over candles)
+      const clamped = Math.max(x1 + 3, rightBound - 2 - Math.min(w, rightBound - x1 - 5));
+      if (!xs.includes(clamped)) xs.push(clamped);
+      return xs;
+    };
+    const yCands = (e: number, h: number, sign: 1 | -1) => {
+      const inside = sign === 1 ? e + gap : e - gap - h;
+      const outside = sign === 1 ? e - gap - h : e + gap;
+      const out = [inside, outside];
+      for (let n = 1; n <= 5; n++) {
+        const step = n * (h + gap);
+        out.push(inside + sign * step, outside - sign * step, e - gap - h - step, e + gap + step);
+      }
+      return out;
+    };
     const placed: { x: number; y: number; w: number; h: number }[] = [];
     let out = '';
     for (const l of labels) {
       if (l.edge == null || l.edge < -30 || l.edge > H + 30) continue;
-      const e = l.edge;
+      const tiny = l.cls === 'lbl-rr' ? l.short.replace(/ · \d+$/, '') : l.short.replace(/^(SL|TP|E) \$/, '$1 ');
+      const variants: { txt: string; fs: number }[] = l.cls === 'lbl-rr'
+        ? [{ txt: l.full, fs: fs }, { txt: l.full, fs: 8 }, { txt: l.short, fs: 8 }, { txt: tiny, fs: 8 }]
+        : [{ txt: l.full, fs: fs }, { txt: l.short, fs: fs }, { txt: tiny, fs: 8 }];
       type P = { x: number; y: number; w: number; h: number; fs: number; txt: string };
-      let best = null as P | null;
-      let fallback = null as P | null;
+      let best: P | null = null, fallback: P | null = null;
       search: for (const v of variants) {
-        const txt = v.k === 'full' ? l.full : l.short;
-        const w = txt.length * v.cw + 8, h = v.fs + 4;
-        const above = e - 11 - h, below = e + 11;
-        // near the edge first (inside / outside), then stacked further out (short boxes: labels fan out)
-        const ys2 = l.first === 'above' ? [above, below] : [below, above];
-        for (let n = 1; n <= 3; n++) ys2.push(...(l.cls === 'slsz' ? [below + n * (h + 2)] : l.cls === 'lbl-tp' ? [above - n * (h + 2)] : [above - n * (h + 2), below + n * (h + 2)]));
-        const xs2 = [x1 + 8, ...obst.filter((o) => o.y < e + 12 && o.y + o.h > e - 12).map((o) => o.x + o.w + 4), x1 - w - 4];
-        for (const y of ys2) for (const x0 of xs2) {
-          const x = Math.max(2, Math.min(W - w - 2, x0));
-          const r = { x, y, w, h };
-          if (y < 0 || y + h > H) continue;
-          fallback ??= { ...r, fs: v.fs, txt };
-          if (obst.some((o) => hit(r, o)) || placed.some((o) => hit(r, o))) continue;
-          best = { ...r, fs: v.fs, txt }; break search;
+        const w = this.measureLabel(v.txt, v.fs) + padX * 2, h = v.fs + padY * 2 + 1;
+        // try every Y at the inside-right X first, then the price-axis X (don't jump to the axis while a stacked inside slot is free)
+        for (const x of xFor(w)) {
+          if (x < x1 - 1) continue;
+          if (x + w > rightBound + 8) continue;
+          for (const y of yCands(l.edge, h, l.insideSign)) {
+            if (y < 1 || y + h > H - 1) continue;
+            const r = { x, y, w, h };
+            fallback ??= { ...r, fs: v.fs, txt: v.txt };
+            if (obst.some((o) => hit(r, o)) || placed.some((o) => hit(r, o))) continue;
+            best = { ...r, fs: v.fs, txt: v.txt };
+            break search;
+          }
         }
       }
       const b = best ?? fallback;
       if (!b) continue;
       placed.push(b);
-      out += `<g class="plbl ${l.cls}"><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="3" fill="rgba(19,23,34,.6)"/>` +
-        `<text x="${b.x + 4}" y="${b.y + b.h - 3.5}" style="fill:${l.color};font-size:${b.fs}px">${esc(b.txt)}</text></g>`;
+      const tx = b.x + padX, ty = b.y + b.h - padY - 1;
+      out += `<g class="plbl ${l.cls}" pointer-events="none">` +
+        `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="3" fill="rgba(19,23,34,.82)"/>` +
+        `<text x="${tx}" y="${ty}" text-anchor="start" direction="ltr" style="fill:${l.color};font-size:${b.fs}px;font-weight:600;unicode-bidi:isolate">${esc(b.txt)}</text></g>`;
     }
     return out;
   }

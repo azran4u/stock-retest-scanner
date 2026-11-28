@@ -1241,7 +1241,7 @@ async function renderEntries() {
   } else {
     enDestroy(); app.innerHTML = '<div id="enSide" class="enside1"></div>'; enShell = 'list';
     enRenderList(d, null);
-    const y = sessionStorage.getItem('srs-en-scroll'); const box = $('#enSide .enresults'); if (y && box) box.scrollTop = +y;
+    const y = sessionStorage.getItem('srs-en-scroll'); if (y) { const box = $('#enSide'); if (box) box.scrollTop = +y; }
   }
 }
 function enDestroyChart() { if (enCv) { try { enCv.destroy(); } catch { /* */ } if (stCv === enCv) { stCv = null; stCvT = null; } enCv = null; } }
@@ -1249,15 +1249,15 @@ function enRenderList(d: EntriesDoc, selT: string | null) {
   const host = $('#enSide'); if (!host) return;
   const ui = enUi();
   const rows = rowsOf(d, ui);
-  const box0 = $('.enresults', host); const keep = box0 ? box0.scrollTop : 0;
+  const keep = host.scrollTop;
   host.innerHTML = enListHtml(d, ui, rows, selT);
-  const box = $('.enresults', host); if (box && keep) box.scrollTop = keep;
+  if (keep) host.scrollTop = keep;
   host.querySelectorAll<HTMLButtonElement>('[data-entab]').forEach((b) => (b.onclick = () => {
     const u = enUi(); u.tab = b.dataset.entab as EnTab; enSaveUi(u);
     const first = rowsOf(d, u)[0]?.t;
     if (isWide()) { location.hash = first ? '#/entries/' + encodeURIComponent(first) : '#/entries'; if (!first || first === selT) { enRenderList(d, selT); if (!first) void renderEntries(); } }
     else enRenderList(d, null);
-    const bx = $('#enSide .enresults'); if (bx) bx.scrollTop = 0;
+    const bx = $('#enSide'); if (bx) bx.scrollTop = 0;
   }));
   host.querySelectorAll<HTMLButtonElement>('[data-enside]').forEach((b) => (b.onclick = () => { const u = enUi(); u.side = b.dataset.enside as EnUi['side']; enSaveUi(u); enRenderList(d, selT); }));
   host.querySelectorAll<HTMLButtonElement>('.cpy').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); void doCopy(b.dataset.copy!); }));
@@ -1270,7 +1270,7 @@ function enRenderList(d: EntriesDoc, selT: string | null) {
   };
   host.querySelectorAll<HTMLElement>('li[data-en]').forEach((li) => (li.onclick = () => {
     const tk = li.dataset.en!; const u = enUi(); u.lastT = tk; enSaveUi(u);
-    if (enShell === 'list') sessionStorage.setItem('srs-en-scroll', String($('#enSide .enresults')?.scrollTop ?? 0));
+    if (enShell === 'list') sessionStorage.setItem('srs-en-scroll', String($('#enSide')?.scrollTop ?? 0));
     location.hash = '#/entries/' + encodeURIComponent(tk);
   }));
 }

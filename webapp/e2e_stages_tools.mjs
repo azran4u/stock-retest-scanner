@@ -58,6 +58,23 @@ const run = async (name, vp, touch) => {
   await page.waitForTimeout(400);
   const labels = await page.$$eval('#stbig svg.overlay text', (xs) => xs.map((e) => e.textContent || '').join(' | '));
   ok(/R:R/.test(labels), `${name}: position shows R:R (${labels.slice(0, 180)})`);
+  const geo = await page.evaluate(() => {
+    const svg = document.querySelector('#stbig svg.overlay, #stbigd svg.overlay');
+    if (!svg) return { ok: false };
+    const boxes = [...svg.querySelectorAll('rect')].filter((r) => {
+      const f = r.getAttribute('fill') || '';
+      return f.includes('38,166,154') || f.includes('239,83,80');
+    });
+    const boxLeft = boxes.length ? Math.min(...boxes.map((r) => +r.getAttribute('x'))) : 0;
+    const labels = [...svg.querySelectorAll('g.plbl')].map((g) => {
+      const rect = g.querySelector('rect'), text = g.querySelector('text');
+      const rb = rect.getBoundingClientRect(), tb = text.getBoundingClientRect();
+      const x = +rect.getAttribute('x');
+      return { txt: text.textContent, contained: tb.left >= rb.left - 1 && tb.right <= rb.right + 1, overCandles: x + 2 < boxLeft };
+    });
+    return { ok: labels.length >= 3 && labels.every((l) => l.contained && !l.overCandles), labels };
+  });
+  ok(geo.ok, `${name}: trade-bar labels sit on the right, backgrounds fit text (${JSON.stringify(geo).slice(0, 240)})`);
   ok(/מניות/.test(labels), `${name}: position shows share count for $55 risk`);
   ok(/SL\s*\$/.test(labels) || /SL /.test(labels), `${name}: position shows SL $ / %`);
   ok(await page.locator('#stbig svg.overlay g.h[data-key="stop"]').count() >= 1, `${name}: Long selected with a draggable SL handle`);

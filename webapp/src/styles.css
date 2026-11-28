@@ -80,6 +80,7 @@ header.ch { position: static; padding: calc(4px + var(--safe-t)) 4px 4px; }
 .chip.earnchip .eico { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 50%; background: #787b86; color: #fff; font: 700 9px/1 Arial, sans-serif; font-style: normal; margin-inline-end: 4px; }
 .chip.earnchip.on .eico { background: #26a69a; }
 .overlay text { fill: #fff; font-size: 11px; font-family: -apple-system, Arial, sans-serif; }
+.overlay g.plbl text { direction: ltr; unicode-bidi: isolate; font-variant-ligatures: none; }
 .tools { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--bg2); border-bottom: 1px solid var(--bg2); }
 .tools > button { flex: 1; }
 .seg { display: flex; background: var(--bg2); border-radius: 10px; padding: 2px; }
@@ -763,12 +764,19 @@ a.badge.etfl { text-decoration: none; }
 }
 
 /* ---------------- entries page (#/entries, Eyal t457u) ---------------- */
-.enside, .enside1 {
-  display: grid; grid-template-rows: auto auto auto minmax(0, 1fr);
-  height: calc(100dvh - var(--pb, 0px)); min-height: 0; overflow: hidden; background: var(--bg);
+/* t459u: the whole side panel is the scroller (fixed height). A nested .enresults scroller was unbounded on iPad
+   so only ~2 cards showed and the list did not move. Header stays sticky. */
+.enside, .enside1, .ensplit .side {
+  display: flex; flex-direction: column;
+  height: calc(100dvh - var(--pb, 0px)); max-height: calc(100dvh - var(--pb, 0px));
+  min-height: 0; overflow-x: hidden; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+  background: var(--bg);
 }
 .enside1 { width: 100%; }
-.enbanner { padding: 6px 12px; border-bottom: 1px solid var(--bg2); display: flex; flex-direction: column; gap: 4px; max-height: 38dvh; overflow-y: auto; overscroll-behavior: contain; }
+.ensplit .side.enside { width: clamp(320px, 36vw, 460px); }
+.enside header.top, .enside1 header.top { position: sticky; top: 0; z-index: 5; }
+.enbanner { padding: 6px 12px; border-bottom: 1px solid var(--bg2); display: flex; flex-direction: column; gap: 4px; max-height: none; overflow: visible; }
 .enreg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .enidx { border-radius: 8px; padding: 2px 7px; font-size: 12px; background: var(--bg2); }
 .enidx.s2 { background: rgba(38,166,154,.22); color: #5fd4c6; }
@@ -789,8 +797,8 @@ a.badge.etfl { text-decoration: none; }
 .ensides .chip { min-height: 28px; font-size: 12px; }
 .ensort { display: flex; align-items: center; gap: 6px; }
 .ensort button { min-height: 28px; padding: 2px 8px; }
-.enresults { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
-.enresults .list { padding: 6px 8px 12px; margin: 0; list-style: none; }
+.enresults { min-height: 0; overflow: visible; flex: none; }
+.enresults .list, .enside .enresults .list, .enside1 .enresults .list { flex: none; overflow: visible; max-height: none; padding: 6px 8px 24px; margin: 0; list-style: none; }
 .enrow { margin-bottom: 6px; border: 1px solid var(--bg2); border-radius: 12px; background: rgba(30,34,45,.35); display: flex; flex-direction: column; gap: 4px; }
 .enrow.sel { background: var(--bg2); border-color: var(--blue); box-shadow: inset -3px 0 0 var(--blue); }
 .enrow .r1 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -827,4 +835,3 @@ a.badge.etfl { text-decoration: none; }
 }
 .entk { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .entk b { font-size: 15px; }
-.ensplit .side.enside { grid-template-rows: auto auto auto minmax(0, 1fr); width: clamp(320px, 36vw, 460px); }
