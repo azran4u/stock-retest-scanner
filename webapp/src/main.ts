@@ -16,6 +16,7 @@ import { CONF_HE, confOnLevel, confRank, confWithin, type ConfDoc, type ConfHit,
 import { UI_DEF, isShortSide, stResearch, etfDetailHtml, etfAsRow, boardAsRow, stageToolsHtml, detailHtml as stDetailHtml, drawStChart, effPlan, filterRows, listHtml as stListHtml, rowHtml as stRowHtml, rulesHtml as stRulesHtml, levelsOf as stLevelsOf, zoneOf, type StDraw, type StLevel, type StEdits, type StSpark, type StageRow, type StagesDoc, type UiState as StUi } from './stages';
 import { parseStagesHash, boardHref, sectorStripHtml, boardStocks, minisHtml, largeChartHtml, loadBoardDaily, smaPoints, srDrawings, type BoardDoc, type BoardStock, type StagesRoute } from './sectorBoard';
 import { LIVES_UI_DEF, filterLives, livesTableHtml, livesToolbarHtml, mentorsOf, type Live as LiveRow, type LivesFilters } from './lives';
+import { EN_UI_DEF, asStageRow as enAsStageRow, detailHtml as enDetailHtml, listHtml as enListHtml, loadEntryDaily, rowsOf, rulesHtml as enRulesHtml, tvSym as enTvSym, type EnTab, type EnUi, type EntriesDoc } from './entries';
 import { ROI_RECS, roiBadgeHtml, roiPanelHtml, type RoiAnalysis } from './roi';
 import type { Bar, Command, Drawing, FeedbackCategory, Label, Row, Watch } from './types';
 
@@ -686,6 +687,7 @@ async function doCopy(text: string, okMsg?: string) {
 // ---------------- routing ----------------
 function route() {
   syncBotFab();
+  if (!location.hash.startsWith('#/entries')) enDestroy();
   if (!S.email) return renderLogin();
   if (S.email.toLowerCase() !== OWNER_EMAIL) return renderDenied();
   if (location.hash.startsWith('#/lives')) { layout = null; renderLives(); return; }
@@ -695,6 +697,7 @@ function route() {
   if (location.hash.startsWith('#/calibrate')) { layout = null; renderCalibrate(); return; }
   if (location.hash.startsWith('#/course')) { layout = null; renderCourse(); return; }
   if (location.hash.startsWith('#/stages')) { layout = null; renderStages(); return; }
+  if (location.hash.startsWith('#/entries')) { layout = null; renderEntries(); return; }
   if (stShell) stDestroy();
   if (isWide()) {
     splitShell();
@@ -737,7 +740,7 @@ function markSel() {
     if (lst) { const a = h.offsetTop - lst.offsetTop, b = a + h.offsetHeight; if (a < lst.scrollTop || b > lst.scrollTop + lst.clientHeight) lst.scrollTop = Math.max(0, a - 40); }
   }
 }
-WIDE_MQ.addEventListener('change', () => { if (!S.loaded) return; destroyChart(); stDestroy(); layout = null; route(); });
+WIDE_MQ.addEventListener('change', () => { if (!S.loaded) return; destroyChart(); stDestroy(); enDestroy(); layout = null; route(); });
 
 // ---------------- login ----------------
 function renderLogin() {
@@ -768,7 +771,7 @@ function renderList(root?: HTMLElement) {
   <header class="top">
     <div class="title">Retest <span class="muted small">${esc(S.reportDate || '')}</span></div>
     ${alertStatHtml()}
-    <div class="hbtns"><a id="calLink" class="ghost small btnlike" href="#/calibrate">כיול מגמה</a><a id="stagesLink" class="ghost small btnlike" href="#/stages">שלבים</a><a id="livesLink" class="ghost small btnlike" href="#/lives">לייבים</a><a id="courseLink" class="ghost small btnlike" href="#/course">קורס</a><a id="rulesLink" class="ghost small btnlike" href="#/rules">כללים</a><button id="logout" class="ghost small">יציאה</button></div>
+    <div class="hbtns"><a id="calLink" class="ghost small btnlike" href="#/calibrate">כיול מגמה</a><a id="stagesLink" class="ghost small btnlike" href="#/stages">שלבים</a><a id="entriesLink" class="ghost small btnlike" href="#/entries">כניסות</a><a id="livesLink" class="ghost small btnlike" href="#/lives">לייבים</a><a id="courseLink" class="ghost small btnlike" href="#/course">קורס</a><a id="rulesLink" class="ghost small btnlike" href="#/rules">כללים</a><button id="logout" class="ghost small">יציאה</button></div>
   </header>
   <div class="filters">
     ${listBarHtml()}
@@ -1185,6 +1188,128 @@ async function stRenderBoardLarge(board: BoardDoc, route: StagesRoute, host: HTM
   cv.setMAs([{ n: 150, color: '#ff9800', data: smaPoints(bars, 150) }]);
   cv.setDrawings(r ? stDrawingsOf(r) : srDrawings(s.t, s.res, s.sup) as Drawing[], stSelDraw);
   cv.fitLevels();
+}
+// ---------------- entry filter (#/entries, 'כניסות', entries.ts, Eyal t457u 2026-11-28) ----------------
+// Stocks that fit an entry by Stef's entry & risk rules (srs_app/entries.py). Same shell as the stages page: list on
+// the right, the selected stock's large daily chart on the left (desktop / iPad); phones: list -> stock page. The large
+// chart reuses the stages drawing tools (long / short / horizontal line / delete / reset; public.stage_drawings) on a
+// synthetic StageRow whose computed trade bar = the entry / SL / target of this page.
+const EN_LS = 'srs-entries-ui';
+let enP: Promise<EntriesDoc | null> | null = null;
+let enShell: 'split' | 'list' | 'detail' | null = null;
+let enCv: ChartView | null = null;
+const enUi = (): EnUi => ({ ...EN_UI_DEF, ...JSON.parse(localStorage.getItem(EN_LS) || '{}') });
+const enSaveUi = (ui: EnUi) => localStorage.setItem(EN_LS, JSON.stringify(ui));
+function enDestroy() {
+  if (enCv) { try { enCv.destroy(); } catch { /* */ } if (stCv === enCv) { stCv = null; stCvT = null; } enCv = null; }
+  enShell = null;
+}
+async function renderEntries() {
+  destroyChart();
+  if (stShell) stDestroy();
+  const t = (() => { const m = location.hash.match(/^#\/entries\/([^/?]+)/); return m ? decodeURIComponent(m[1]).toUpperCase() : null; })();
+  enP ??= fetchData('entries.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  stP ??= fetchData('stages.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  stEdP ??= stLoadEdits();
+  if (!enShell) app.innerHTML = '<div class="center muted">טוען…</div>';
+  const d = await enP; stDoc = await stP; await stEdP;
+  if (!location.hash.startsWith('#/entries')) return;
+  if (!d || !d.rows) { enP = null; app.innerHTML = '<header class="top"><a class="ghost btnlike small" href="#/">→ Retest</a><div class="title">כניסות לפי כללי סטף</div></header><div class="center muted">נתוני הכניסות לא נטענו</div>'; return; }
+  const ui = enUi();
+  if (isWide()) {
+    if (enShell !== 'split') {
+      enDestroy();
+      app.innerHTML = '<div class="split ensplit"><aside id="enSide" class="side enside" aria-label="רשימת מניות"></aside><main id="enMain" class="smain"></main></div>';
+      enShell = 'split';
+    }
+    if (!t) {
+      const rows = rowsOf(d, ui);
+      const pick = ui.lastT && rows.some((r) => r.t === ui.lastT) ? ui.lastT : rows[0]?.t;
+      if (pick) { location.replace('#/entries/' + encodeURIComponent(pick)); return; }
+      enRenderList(d, null);
+      if (enCv) { enDestroyChart(); }
+      $('#enMain')!.innerHTML = '<div class="center muted">אין מניות בלשונית הזו — בחר לשונית אחרת</div>';
+      return;
+    }
+    enRenderList(d, t);
+    await enRenderDetail(d, t, false);
+    return;
+  }
+  if (t) {
+    if (enShell !== 'detail') { enDestroy(); app.innerHTML = '<div id="enMain" class="stmain1"></div>'; enShell = 'detail'; }
+    await enRenderDetail(d, t, true); window.scrollTo(0, 0);
+  } else {
+    enDestroy(); app.innerHTML = '<div id="enSide" class="enside1"></div>'; enShell = 'list';
+    enRenderList(d, null);
+    const y = sessionStorage.getItem('srs-en-scroll'); const box = $('#enSide .enresults'); if (y && box) box.scrollTop = +y;
+  }
+}
+function enDestroyChart() { if (enCv) { try { enCv.destroy(); } catch { /* */ } if (stCv === enCv) { stCv = null; stCvT = null; } enCv = null; } }
+function enRenderList(d: EntriesDoc, selT: string | null) {
+  const host = $('#enSide'); if (!host) return;
+  const ui = enUi();
+  const rows = rowsOf(d, ui);
+  const box0 = $('.enresults', host); const keep = box0 ? box0.scrollTop : 0;
+  host.innerHTML = enListHtml(d, ui, rows, selT);
+  const box = $('.enresults', host); if (box && keep) box.scrollTop = keep;
+  host.querySelectorAll<HTMLButtonElement>('[data-entab]').forEach((b) => (b.onclick = () => {
+    const u = enUi(); u.tab = b.dataset.entab as EnTab; enSaveUi(u);
+    const first = rowsOf(d, u)[0]?.t;
+    if (isWide()) { location.hash = first ? '#/entries/' + encodeURIComponent(first) : '#/entries'; if (!first || first === selT) { enRenderList(d, selT); if (!first) void renderEntries(); } }
+    else enRenderList(d, null);
+    const bx = $('#enSide .enresults'); if (bx) bx.scrollTop = 0;
+  }));
+  host.querySelectorAll<HTMLButtonElement>('[data-enside]').forEach((b) => (b.onclick = () => { const u = enUi(); u.side = b.dataset.enside as EnUi['side']; enSaveUi(u); enRenderList(d, selT); }));
+  host.querySelectorAll<HTMLButtonElement>('.cpy').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); void doCopy(b.dataset.copy!); }));
+  const ca = $('#enCopyAll', host); if (ca) ca.onclick = () => { void doCopy(rows.map(enTvSym).join(','), `הועתקו ${rows.length} סימולים`); };
+  const rb = $('#enRulesBtn', host); if (rb) rb.onclick = () => {
+    document.querySelector('.strulesheet')?.remove();
+    const el = document.createElement('div'); el.className = 'sheet strulesheet';
+    el.innerHTML = `<div class="sh-head"><b>כללי הכניסה של סטף</b><button class="ghost small" id="enRulesClose">✕</button></div><div class="strulesbody">${enRulesHtml(d)}</div>`;
+    document.body.appendChild(el); $('#enRulesClose', el)!.onclick = () => el.remove();
+  };
+  host.querySelectorAll<HTMLElement>('li[data-en]').forEach((li) => (li.onclick = () => {
+    const tk = li.dataset.en!; const u = enUi(); u.lastT = tk; enSaveUi(u);
+    if (enShell === 'list') sessionStorage.setItem('srs-en-scroll', String($('#enSide .enresults')?.scrollTop ?? 0));
+    location.hash = '#/entries/' + encodeURIComponent(tk);
+  }));
+}
+async function enRenderDetail(d: EntriesDoc, t: string, phone: boolean) {
+  const host = $('#enMain'); if (!host) return;
+  const r = d.rows.find((x) => x.t === t);
+  if (!r) { enDestroyChart(); host.innerHTML = `<div class="center muted">${esc(t)} לא ברשימת הכניסות השבוע${phone ? '<br><a href="#/entries">→ לרשימה</a>' : ''}</div>`; return; }
+  enDestroyChart();
+  if (stCv) { stCv.destroy(); stCv = null; stCvT = null; }
+  stSelDraw = null; stTool = null; stTap = null; stLineTap = false; stPrefSide = null;
+  const sr = enAsStageRow(r);
+  host.innerHTML = enDetailHtml(r, stageToolsHtml(stEdits.get(t)), phone);
+  host.scrollTop = 0;
+  host.querySelectorAll<HTMLButtonElement>('.cpy').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); void doCopy(b.dataset.copy!); }));
+  const box = $('#stbigd', host); if (!box) return;
+  const sd = stDoc;
+  const cv = new ChartView(box, {
+    onSelect: (id) => { stSelDraw = id; if (sd) { const root = stToolsRoot(); if (root) stSyncTools(root); } stCv?.setDrawings(stDrawingsOf(sr), stSelDraw); },
+    onDragMove: () => {},
+    onDragEnd: (id, patch) => { if (sd) void stSaveEdit(sd, sr, id, patch); },
+    onTap: (price, date) => { if (sd) void stOnTap(sd, sr, price, date); },
+  });
+  cv.editable = !!sd;
+  cv.riskUsd = d.rules?.risk_usd ?? 55;
+  cv.centerClose = false;
+  enCv = cv; stCv = cv; stCvT = t;
+  if (sd) stBindTools($('#stBigDaily', host)!, sd, sr);
+  const bars = await loadEntryDaily(t);
+  if (enCv !== cv) return;
+  if (!bars.length) { const nd = $('#stnodata-d', host); if (nd) nd.hidden = false; return; }
+  cv.setBars(bars, Math.min(260, bars.length), false);
+  cv.setMAs([{ n: 150, color: '#ff9800', data: smaPoints(bars, 150) }]);
+  cv.setDrawings(stDrawingsOf(sr), stSelDraw);
+  cv.fitLevels();
+  // earnings markers: past reports (earnings.json, when the retest universe has the ticker) + the next report
+  const marks: { d: string; t: 'bmo' | 'amc' | null; e: number | null; a: number | null; s: number | null; future?: boolean; est?: boolean }[] = [];
+  try { const all = await loadEarnings(); const m = all[t]; if (m) marks.push(...m.p.map((x) => ({ ...x, future: false }))); } catch { /* */ }
+  if (r.earn && !marks.some((x) => x.d === r.earn)) marks.push({ d: r.earn, t: null, e: null, a: null, s: null, future: r.earn >= (bars[bars.length - 1]?.time ?? ''), est: r.earn_est });
+  if (enCv === cv) cv.setEarnings(marks);
 }
 function stRulesSheet(d: StagesDoc) {
 

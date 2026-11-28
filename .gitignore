@@ -5,3 +5,4 @@ build/
 dist/
 app/data/stages_candles/
 app/data/sector_daily/
+app/data/entries_daily/

@@ -2142,6 +2142,12 @@ def build(offline: bool = False, R=RULES) -> Dict[str, Any]:
     # Sector board (T-7): 11 SPDR ETFs + top-10 daily charts + filter lists. Nightly --publish picks this up.
     from srs_app.sector_board import write_board
     write_board(doc, hm, offline=offline)
+    # Entry filter (Eyal t457u): Stef's entry rules = a separate evaluation -> entries.json (#/entries). Never alters doc.
+    try:
+        from srs_app.entries import write_entries
+        write_entries(doc, hm, U)
+    except Exception as ex:  # the stages board must still publish if the entries page fails
+        print(f"[entries] FAILED: {ex!r}")
     return doc
 
 
