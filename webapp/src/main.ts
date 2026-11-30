@@ -13,8 +13,8 @@ import { renderRulesHtml } from './rules';
 import { BUILTIN_LISTS, effectiveFilters, loadLocalLists, parseTickers, saveLocalLists, sortLists, type StockList } from './lists';
 import { CAL_LABEL, calPageHtml, drawCalChart, progress, type CalRow } from './calibrate';
 import { CONF_HE, confOnLevel, confRank, confWithin, type ConfDoc, type ConfHit, type ConfLevel } from './confirm';
-import { UI_DEF, isShortSide, stResearch, etfDetailHtml, etfAsRow, boardAsRow, stageToolsHtml, detailHtml as stDetailHtml, drawStChart, effPlan, filterRows, listHtml as stListHtml, rowHtml as stRowHtml, rulesHtml as stRulesHtml, levelsOf as stLevelsOf, zoneOf, type StDraw, type StLevel, type StEdits, type StSpark, type StageRow, type StagesDoc, type UiState as StUi } from './stages';
-import { parseStagesHash, boardHref, sectorStripHtml, boardStocks, minisHtml, largeChartHtml, loadBoardDaily, smaPoints, srDrawings, type BoardDoc, type BoardStock, type StagesRoute } from './sectorBoard';
+import { UI_DEF, TABS, isShortSide, stResearch, etfDetailHtml, etfAsRow, boardAsRow, stageToolsHtml, detailHtml as stDetailHtml, drawStChart, effPlan, filterRows, listHtml as stListHtml, rowHtml as stRowHtml, rulesHtml as stRulesHtml, levelsOf as stLevelsOf, zoneOf, type StDraw, type StLevel, type StEdits, type StSpark, type StageRow, type StagesDoc, type UiState as StUi } from './stages';
+import { parseStagesHash, boardHref, sectorStripHtml, boardStocks, minisHtml, largeChartHtml, loadBoardDaily, smaPoints, srDrawings, BOARD_FILTERS, type BoardDoc, type BoardStock, type StagesRoute } from './sectorBoard';
 import { LIVES_UI_DEF, filterLives, livesTableHtml, livesToolbarHtml, mentorsOf, type Live as LiveRow, type LivesFilters } from './lives';
 import { EN_UI_DEF, asStageRow as enAsStageRow, detailHtml as enDetailHtml, listHtml as enListHtml, loadEntryDaily, rowsOf, rulesHtml as enRulesHtml, tvSym as enTvSym, type EnTab, type EnUi, type EntriesDoc } from './entries';
 import { ROI_RECS, roiBadgeHtml, roiPanelHtml, type RoiAnalysis } from './roi';
@@ -1071,17 +1071,74 @@ function stSyncWatch() {
     b.classList.toggle('on', on); b.textContent = on ? '★' : '☆';
   });
 }
+const ST_FILT_LS = 'srs-stages-filt-collapsed';
+const stFiltGet = (): '0' | '1' | null => {
+  const v = localStorage.getItem(ST_FILT_LS);
+  return v === '0' || v === '1' ? v : null;
+};
+const stFiltSet = (on: boolean) => localStorage.setItem(ST_FILT_LS, on ? '1' : '0');
+function stFiltHas(ui: StUi, route: StagesRoute): boolean {
+  return !!(route.sec || route.f || ui.tab !== 'bs' || ui.q || ui.pre || ui.ready || ui.starred || ui.conf !== 'all' || ui.near);
+}
+function stFiltCollapsed(ui: StUi, route: StagesRoute): boolean {
+  const ls = stFiltGet();
+  if (ls === '0') return false;
+  if (ls === '1') return true;
+  return stFiltHas(ui, route);
+}
+function stFiltSummary(d: StagesDoc, ui: StUi, rows: StageRow[], route: StagesRoute): string {
+  const parts: string[] = [];
+  if (route.sec && stBoard) {
+    const sec = stBoard.sectors.find((x) => x.etf === route.sec);
+    parts.push(sec?.name || route.sec);
+  }
+  if (route.f) parts.push(BOARD_FILTERS.find(([k]) => k === route.f)?.[1] || route.f);
+  const tabHe = TABS.find(([k]) => k === ui.tab)?.[1];
+  if (tabHe && (ui.tab !== 'bs' || (!route.sec && !route.f))) parts.push(tabHe);
+  if (ui.q.trim()) parts.push('“' + ui.q.trim() + '”');
+  if (ui.starred) parts.push('במעקב');
+  if (ui.pre) parts.push('סינון מקדים');
+  if (ui.ready) parts.push('כל תנאי הכניסה');
+  if (ui.conf === 'high') parts.push('ודאות 4/4');
+  else if (ui.conf === 'med') parts.push('ודאות ≥3/4');
+  if (ui.near) parts.push('קרוב לבסיס');
+  const n = route.mode === 'board' && stBoard ? boardStocks(stBoard, route).length : rows.length;
+  parts.push(n + ' מניות');
+  return parts.join(' · ') || 'פילטרים';
+}
+function stBindFilt(host: HTMLElement, d: StagesDoc) {
+  const fold = () => { stFiltSet(true); stRenderList(d); };
+  const open = () => { stFiltSet(false); stRenderList(d); };
+  const tog = $('#stFiltTog', host);
+  if (tog) tog.onclick = () => (host.querySelector('.stfilt')?.classList.contains('is-collapsed') ? open() : fold());
+  const foldBtn = $('#stFiltFold', host);
+  if (foldBtn) foldBtn.onclick = fold;
+  const clr = $('#stFiltClear', host);
+  if (clr) clr.onclick = () => {
+    stFiltSet(false);
+    stSaveUi({ ...UI_DEF });
+    stLimit = 80;
+    if (location.hash !== '#/stages') location.hash = '#/stages';
+    stRenderList(d);
+  };
+  host.querySelectorAll<HTMLElement>('a.stsec, a[data-bf]').forEach((a) => {
+    a.addEventListener('click', () => stFiltSet(true));
+  });
+}
 function stRenderList(d: StagesDoc) {
+
   const host = $('#stSide'); if (!host) return;
   const ui = stUi();
   const rows = filterRows(d.rows, ui, stEdits, maxRiskUsd(), stMaxStop(d), S.watch);
   const route = parseStagesHash();
   const selT = route.mode === 'stock' ? route.t : null;
   const boardHtml = stBoard ? sectorStripHtml(stBoard, route) : (stBoardErr ? `<section class="stsectors" id="stBoardErr"><div class="stsec-note warn">${stBoardErr.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))}</div></section>` : '');
-  host.innerHTML = stListHtml(d, ui, rows, stEdits, maxRiskUsd(), stLimit, selT, S.watch, boardHtml);
-  const redo = () => { stSaveUi(ui); stRenderList(d); };
+  const filt = { collapsed: stFiltCollapsed(ui, route), summary: stFiltSummary(d, ui, rows, route) };
+  host.innerHTML = stListHtml(d, ui, rows, stEdits, maxRiskUsd(), stLimit, selT, S.watch, boardHtml, filt);
+  stBindFilt(host, d);
+  const redo = () => { stFiltSet(true); stSaveUi(ui); stRenderList(d); };
   host.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => (b.onclick = () => {
-    ui.tab = b.dataset.tab as StUi['tab']; stLimit = 80; stSaveUi(ui); stRenderList(d);
+    ui.tab = b.dataset.tab as StUi['tab']; stLimit = 80; stFiltSet(true); stSaveUi(ui); stRenderList(d);
     if (stShell !== 'split') return;
     const next = filterRows(d.rows, ui, stEdits, maxRiskUsd(), stMaxStop(d), S.watch);
     const short = ui.tab === 'bs' ? filterRows(d.rows, { ...ui, tab: 'ss' }, stEdits, maxRiskUsd(), stMaxStop(d), S.watch) : [];
@@ -1195,6 +1252,7 @@ async function stRenderBoardLarge(board: BoardDoc, route: StagesRoute, host: HTM
 // chart reuses the stages drawing tools (long / short / horizontal line / delete / reset; public.stage_drawings) on a
 // synthetic StageRow whose computed trade bar = the entry / SL / target of this page.
 const EN_LS = 'srs-entries-ui';
+const EN_FILT_LS = 'srs-entries-filt-collapsed';
 let enP: Promise<EntriesDoc | null> | null = null;
 let enShell: 'split' | 'list' | 'detail' | null = null;
 let enCv: ChartView | null = null;
@@ -1250,10 +1308,21 @@ function enRenderList(d: EntriesDoc, selT: string | null) {
   const ui = enUi();
   const rows = rowsOf(d, ui);
   const keep = host.scrollTop;
-  host.innerHTML = enListHtml(d, ui, rows, selT);
+  const enFiltLs = localStorage.getItem(EN_FILT_LS);
+  const enCollapsed = enFiltLs === '0' ? false : enFiltLs === '1' ? true : ui.tab !== 'long';
+  const enSumParts = [
+    d.regime.long_on ? 'Long ON' : 'Long OFF',
+    d.regime.short_on ? 'Short ON' : 'Short OFF',
+    (d.regime.long_except_sectors || []).length ? 'חריג ' + (d.regime.long_except_sectors || []).map((x) => x.etf).join(', ') : '',
+    (ui.tab === 'long' ? 'לונג מוכנות' : ui.tab === 'short' ? 'שורט מוכנות' : ui.tab === 'missed' ? 'כניסה שהוחמצה' : 'קרובות / חסומות') + ' · ' + rows.length + ' מניות',
+  ].filter(Boolean);
+  host.innerHTML = enListHtml(d, ui, rows, selT, { collapsed: enCollapsed, summary: enSumParts.join(' · ') });
   if (keep) host.scrollTop = keep;
+  const enFiltSet = (on: boolean) => localStorage.setItem(EN_FILT_LS, on ? '1' : '0');
+  const enTog = $('#enFiltTog', host); if (enTog) enTog.onclick = () => { enFiltSet(!enCollapsed); enRenderList(d, selT); };
+  const enFold = $('#enFiltFold', host); if (enFold) enFold.onclick = () => { enFiltSet(true); enRenderList(d, selT); };
   host.querySelectorAll<HTMLButtonElement>('[data-entab]').forEach((b) => (b.onclick = () => {
-    const u = enUi(); u.tab = b.dataset.entab as EnTab; enSaveUi(u);
+    const u = enUi(); u.tab = b.dataset.entab as EnTab; enSaveUi(u); enFiltSet(true);
     const first = rowsOf(d, u)[0]?.t;
     if (isWide()) { location.hash = first ? '#/entries/' + encodeURIComponent(first) : '#/entries'; if (!first || first === selT) { enRenderList(d, selT); if (!first) void renderEntries(); } }
     else enRenderList(d, null);

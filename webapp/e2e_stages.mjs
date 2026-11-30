@@ -31,7 +31,60 @@ const tabsInView = async (page) => page.$$eval('.sttabs-stages [data-tab]', (els
     box: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)],
   };
 }));
+const expandFilt = async (page) => {
+  if (await page.locator('.stfilt.is-collapsed #stFiltTog').count()) {
+    await page.locator('#stFiltTog').click();
+    await page.waitForSelector('.stfilt.is-open, .stfilt-body:not([hidden])');
+    await page.waitForTimeout(150);
+  }
+};
+const clickTab = async (page, tab) => {
+  await expandFilt(page);
+  await page.click(`[data-tab="${tab}"]`);
+  await page.waitForTimeout(250);
+};
+const assertCardInView = async (page, name) => {
+  const info = await page.evaluate(() => {
+    const vh = window.innerHeight;
+    const card = document.querySelector('.stresults .stmini, .stresults li[data-st], .stresults [data-stshort], #stMain .stmini, .smain .stmini');
+    const layers = [...document.querySelectorAll('#posbar, header.top, .stfilt, .stfilt-sum, .sttabs, .stfilters, .stsectors, .stboard-filters')].filter((el) => {
+      if (el.hasAttribute('hidden')) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 1;
+    });
+    const sticky = layers.filter((el) => /sticky|fixed/.test(getComputedStyle(el).position));
+    const overlaps = [];
+    for (let i = 0; i < sticky.length; i++) {
+      for (let j = i + 1; j < sticky.length; j++) {
+        const a = sticky[i].getBoundingClientRect(), b = sticky[j].getBoundingClientRect();
+        if (sticky[i].contains(sticky[j]) || sticky[j].contains(sticky[i])) continue;
+        const hit = a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
+        if (hit) overlaps.push([(sticky[i].id || sticky[i].className), (sticky[j].id || sticky[j].className)]);
+      }
+    }
+    let cardBox = null, cardVsFilt = [];
+    if (card) {
+      const c = card.getBoundingClientRect();
+      cardBox = { top: Math.round(c.top), pct: +(c.top / vh).toFixed(3) };
+      for (const el of layers) {
+        if (el.contains(card) || card.contains(el)) continue;
+        if (el.closest && el.closest('.stresults')) continue;
+        const a = el.getBoundingClientRect();
+        const hit = a.left < c.right - 1 && a.right > c.left + 1 && a.top < c.bottom - 1 && a.bottom > c.top + 1;
+        if (hit) cardVsFilt.push(el.id || String(el.className).slice(0, 80));
+      }
+    }
+    return { overlaps, cardBox, cardVsFilt, collapsed: !!document.querySelector('.stfilt.is-collapsed') };
+  });
+  ok(!!info.cardBox, `${name}: a stock card is rendered`);
+  ok(info.cardBox && info.cardBox.pct <= 0.35, `${name}: first card top is within the first 35% of the viewport (top=${info.cardBox && info.cardBox.top}px, ${info.cardBox && (info.cardBox.pct * 100).toFixed(1)}%)`);
+  ok(info.overlaps.length === 0, `${name}: no sticky filter layers overlap (${JSON.stringify(info.overlaps)})`);
+  ok(info.cardVsFilt.length === 0, `${name}: no filter chrome overlaps the first card (${JSON.stringify(info.cardVsFilt)})`);
+};
 const clickInMore = async (loc) => {
+  await expandFilt(loc.page());
   await loc.evaluate((el) => {
     const root = el.closest('.stfilters-more') || el.closest('.stresults') || el.closest('.side') || el.closest('.stside1');
     if (root) {
@@ -101,12 +154,14 @@ const assertListScroll = async (page, name, shot) => {
     return { visible, scrollTop: root.scrollTop, max: root.scrollHeight - root.clientHeight, t: el.dataset.st };
   }, panelScroll);
   ok(reach.visible && reach.scrollTop > 80, `${name}: last result ${reach.t} is reachable (scrollTop ${Math.round(reach.scrollTop)} / ${Math.round(reach.max)})`);
-  const vis = await tabsInView(page);
-  if (panelScroll) {
-    // Desktop t456u: the whole panel scrolls, so stage tabs may leave the viewport. iPad/phone still pin them (T-6).
-    console.log('info', `${name}: desktop panel scroller — tabs may leave the viewport after list scroll`);
-  } else {
+  const collapsed = await page.locator('.stfilt.is-collapsed').count();
+  if (collapsed) {
+    ok(await page.locator('#stFiltTog').isVisible(), `${name}: compact filter bar stays visible after list scroll`);
+  } else if (!panelScroll) {
+    const vis = await tabsInView(page);
     ok(vis.length === 4 && vis.every((v) => v.ok), `${name}: stage 1-4 tabs still in viewport after list scroll`);
+  } else {
+    console.log('info', `${name}: desktop panel scroller — tabs may leave the viewport after list scroll`);
   }
   if (shot) await page.screenshot({ path: shot, animations: 'disabled' });
   await box.evaluate((el) => { el.scrollTop = 0; });
@@ -118,37 +173,14 @@ const assertListScroll = async (page, name, shot) => {
 // including on short laptop heights (~700-800). Pointer is over the filter block,
 // not the results list. iPad / phone keep the T-6 results-list scroller.
 const assertFilterPanelScroll = async (page, name, shot) => {
-  const side = page.locator('#stSide, .stsplit .side').first();
-  await side.waitFor();
-  const before = await side.evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return { top: el.scrollTop, sh: el.scrollHeight, ch: el.clientHeight, oy: cs.overflowY };
-  });
-  ok(/(auto|scroll)/.test(before.oy), `${name}: side panel overflow-y is scrollable (${before.oy})`);
-  ok(before.sh > before.ch + 40, `${name}: side panel content overflows and can scroll (${before.sh} > ${before.ch})`);
-  await side.evaluate((el) => { el.scrollTop = 0; });
-  const target = page.locator('.stsectors, .stboard-filters, .sttabs').first();
-  const bb = await target.boundingBox();
-  ok(!!bb && bb.height > 20, `${name}: filter / sector block is a wheel target (${bb ? Math.round(bb.height) : 0}px)`);
-  const x = bb.x + Math.min(bb.width, 80) / 2, y = bb.y + Math.min(40, Math.max(16, bb.height * 0.3));
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: 1400 });
-  await page.waitForTimeout(300);
-  let after = await side.evaluate((el) => el.scrollTop);
-  ok(after > 40, `${name}: wheel over the filters changes the panel scrollTop (0 -> ${after})`);
-  const last = page.locator('.stresults li[data-st]').last();
-  if (await last.count()) {
-    await last.evaluate((el) => el.scrollIntoView({ block: 'end', inline: 'nearest' }));
-    await page.waitForTimeout(150);
-    const reach = await last.evaluate((el) => {
-      const lr = el.getBoundingClientRect();
-      return { visible: lr.top < window.innerHeight - 8 && lr.bottom > 8, t: el.dataset.st };
-    });
-    ok(reach.visible, `${name}: last result ${reach.t} is reachable by scrolling the panel`);
-  }
+  // After a filter is selected the chrome collapses; the list — not stacked sticky filters — is the scroller.
+  ok(await page.locator('.stfilt.is-collapsed #stFiltTog').count() === 1, `${name}: filters collapsed into the compact bar after a selection`);
+  await assertCardInView(page, name);
+  const box = page.locator('.stresults');
+  await box.waitFor();
+  const before = await box.evaluate((el) => ({ sh: el.scrollHeight, ch: el.clientHeight }));
+  ok(before.sh > before.ch + 40 || (await page.locator('.stresults li[data-st]').count()) <= 5, `${name}: results list can scroll or is short (${before.sh} / ${before.ch})`);
   if (shot) await page.screenshot({ path: shot, animations: 'disabled' });
-  await side.evaluate((el) => { el.scrollTop = 0; });
 };
 
 // a stock with computed support / resistance lines (overhead resistances + valid swing low) for the lines test
@@ -162,7 +194,7 @@ for (const [name, vp, mobile] of [['desktop', { width: 1280, height: 900 }, fals
   const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: mobile ? 2 : 1, isMobile: mobile, hasTouch: mobile, locale: 'he-IL' });
   await ctx.addInitScript((rs) => { window.__demoResearch = rs; }, RS);
   const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(BASE + '?demo=1'); await page.evaluate(() => localStorage.removeItem('srs-stages-ui'));
+  await page.goto(BASE + '?demo=1'); await page.evaluate(() => { localStorage.removeItem('srs-stages-ui'); localStorage.removeItem('srs-stages-filt-collapsed'); localStorage.setItem('srs_posbar_collapsed', '1'); });
   await page.waitForSelector('#stagesLink'); await page.waitForTimeout(400);
   await page.click('#stagesLink'); await page.waitForSelector('[data-tab="bs"]');
   ok(page.url().includes('#/stages'), `${name}: link opens #/stages`);
@@ -195,11 +227,12 @@ for (const [name, vp, mobile] of [['desktop', { width: 1280, height: 900 }, fals
   } else if (nbs) ok(false, `${name}: no candidate with an overview to test`);
   else console.log('skip', `${name}: no Buy-Stop overview this week`);
   for (const s of ['1', '2', '3', '4']) {
-    await page.click(`[data-tab="${s}"]`); await page.waitForTimeout(250);
+    await clickTab(page, s);
     const b = await page.$$eval('li[data-st] .r1 .badge.st', (x) => x.map((e) => e.className));
     ok(b.length > 0 && b.every((c) => c.includes('st' + s)), `${name}: tab stage ${s} (${b.length} rows)`);
   }
-  await page.click('[data-tab="2"]'); await page.waitForTimeout(250);
+  await clickTab(page, '2');
+  await expandFilt(page);
   await page.selectOption('#stsort', 'sl_asc'); await page.waitForTimeout(300);
   const sls = await page.$$eval('li[data-st]', (cs) => cs.map((c) => parseFloat([...c.querySelectorAll('.skv')].find((k) => k.textContent.startsWith('SL'))?.querySelector('b')?.textContent || 'NaN')).filter((v) => !Number.isNaN(v)));
   ok(sls.length > 3 && sls.every((v, i) => i === 0 || v >= sls[i - 1]), `${name}: sort by SL% ascending (${sls.slice(0, 4).join(', ')} …)`);
@@ -339,13 +372,13 @@ for (const [name, vp] of [['desktop-720', { width: 1280, height: 720 }], ['deskt
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(BASE + '?demo=1');
-  await page.evaluate(() => localStorage.removeItem('srs-stages-ui'));
+  await page.evaluate(() => { localStorage.removeItem('srs-stages-ui'); localStorage.removeItem('srs-stages-filt-collapsed'); localStorage.setItem('srs_posbar_collapsed', '1'); });
   await page.goto(BASE + '?demo=1#/stages');
   await page.waitForSelector('#stSide .stsectors, #stSide [data-tab="bs"]');
   await page.waitForTimeout(500);
   const vis = await tabsInView(page);
   ok(vis.length === 4 && vis.every((v) => v.ok), `${name}: stage 1-4 tabs fully in viewport before panel scroll (${vis.map((v) => v.tab + (v.ok ? '' : '@' + v.box)).join(', ')})`);
-  await page.click('[data-tab="2"]');
+  await clickTab(page, '2');
   await page.waitForTimeout(300);
   await assertFilterPanelScroll(page, name, `${OUT}/${name}_filters_scrolled.png`);
   ok(!errors.length, `${name}: no page errors ${errors.join(' | ')}`);
@@ -357,7 +390,7 @@ for (const [name, vp] of [['ipad-12', { width: 1024, height: 1366 }], ['ipad-9',
   const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: 2, hasTouch: true, locale: 'he-IL' });
   await ctx.addInitScript((rs) => { window.__demoResearch = rs; }, RS);
   const page = await ctx.newPage(); const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(BASE + '?demo=1'); await page.evaluate(() => localStorage.removeItem('srs-stages-ui'));
+  await page.goto(BASE + '?demo=1'); await page.evaluate(() => { localStorage.removeItem('srs-stages-ui'); localStorage.removeItem('srs-stages-filt-collapsed'); localStorage.setItem('srs_posbar_collapsed', '1'); });
   await page.waitForSelector('#stagesLink'); await page.waitForTimeout(400);
   await page.click('#stagesLink'); await page.waitForSelector('[data-tab="bs"]');
   ok(page.url().includes('#/stages'), `${name}: link opens #/stages`);
@@ -365,11 +398,11 @@ for (const [name, vp] of [['ipad-12', { width: 1024, height: 1366 }], ['ipad-9',
   ok(vis.length === 4 && vis.every((v) => v.ok), `${name}: stage 1-4 tabs fully in viewport (${vis.map((v) => v.tab + (v.ok ? '' : '@' + v.box)).join(', ')})`);
   await page.screenshot({ path: `${OUT}/${name}_bs.png` });
   for (const s of ['1', '2', '3', '4']) {
-    await page.click(`[data-tab="${s}"]`); await page.waitForTimeout(250);
+    await clickTab(page, s);
     const b = await page.$$eval('li[data-st] .r1 .badge.st', (x) => x.map((e) => e.className));
     ok(b.length > 0 && b.every((c) => c.includes('st' + s)), `${name}: tab stage ${s} (${b.length} rows)`);
   }
-  await page.click('[data-tab="2"]');
+  await clickTab(page, '2');
   await page.waitForFunction(() => /#\/stages\//.test(location.hash) || document.querySelectorAll('li[data-st]').length === 0);
   await page.waitForTimeout(400);
   const mainTxt = await page.locator('#stMain').innerText().catch(() => '');
@@ -390,7 +423,7 @@ const runBoard = async (name, vp, touch) => {
   const page = await ctx.newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(BASE + '?demo=1');
-  await page.evaluate(() => localStorage.removeItem('srs-stages-ui'));
+  await page.evaluate(() => { localStorage.removeItem('srs-stages-ui'); localStorage.removeItem('srs-stages-filt-collapsed'); localStorage.setItem('srs_posbar_collapsed', '1'); });
   await page.evaluate(() => { location.hash = '#/stages'; });
   await page.waitForSelector('.stsectors, #stagesLink');
   if (await page.locator('.stsectors').count() === 0) {
@@ -402,10 +435,14 @@ const runBoard = async (name, vp, touch) => {
   ok(await page.locator('.stboard-filters [data-bf]').count() === 5, `${name}-board: 5 board filters`);
   const chips = await page.locator('.stboard-filters [data-bf]').evaluateAll((els) => els.map((e) => e.getAttribute('data-bf')));
   ok(chips.join(',') === 'bs_ready,2a,retest2,3_sup,retest4', `${name}-board: filter keys ${chips.join(',')}`);
-  ok(/ממוצע 150 יום/.test(await page.locator('.stsec-note').innerText()), `${name}-board: Hebrew note says 150-day SMA`);
+  await page.click('#strulesBtn');
+  await page.waitForSelector('.strulesheet .stsec-note');
+  ok(/ממוצע 150 יום/.test(await page.locator('.strulesheet .stsec-note').innerText()), `${name}-board: Hebrew note in כללים says 150-day SMA`);
+  await page.click('#strulesClose');
   await page.screenshot({ path: `${V2}/${name}_strip.png`, animations: 'disabled' });
   await page.click('a.stsec[data-sec="XLK"]');
   await page.waitForSelector('.stmini, .stminis-wrap');
+  await assertCardInView(page, `${name}-board-sec`);
   await page.waitForTimeout(1400);
   const n = await page.locator('.stmini').count();
   ok(n >= 11 && n <= 21, `${name}-board: XLK minis include the sector ETF + top 10 (${n})`);
@@ -422,18 +459,22 @@ const runBoard = async (name, vp, touch) => {
   const V4 = '/workspace/stages_shots/v4';
   mkdirSync(V4, { recursive: true });
   await page.screenshot({ path: `${V4}/${name}_minis_XLK.png`, animations: 'disabled' });
+  await expandFilt(page);
   await page.click('[data-bf="bs_ready"]');
   await page.waitForTimeout(900);
   ok(/f=bs_ready/.test(page.url()), `${name}-board: Buy-Stop-candidate filter in the hash`);
   await page.screenshot({ path: `${V5}/${name}_filter_bs_ready.png`, animations: 'disabled' });
+  await expandFilt(page);
   await page.click('[data-bf="2a"]');
   await page.waitForTimeout(600);
   ok(/f=2a/.test(page.url()), `${name}-board: 2a breakout filter in the hash`);
   await page.screenshot({ path: `${V5}/${name}_filter_2a.png`, animations: 'disabled' });
+  await expandFilt(page);
   await page.click('[data-bf="retest2"]');
   await page.waitForTimeout(600);
   ok(/f=retest2/.test(page.url()), `${name}-board: stage-2 retest filter in the hash`);
   await page.screenshot({ path: `${V5}/${name}_filter_retest2.png`, animations: 'disabled' });
+  await expandFilt(page);
   await page.click('[data-bf="3_sup"]');
   await page.waitForTimeout(600);
   await page.screenshot({ path: `${V5}/${name}_filter_3.png`, animations: 'disabled' });

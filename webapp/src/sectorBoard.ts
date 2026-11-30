@@ -118,11 +118,9 @@ export function sectorStripHtml(board: BoardDoc, route: StagesRoute): string {
     const href = route.f === k ? boardHref(route.sec) : boardHref(route.sec, null, k);
     return `<a class="chip${on}" href="${href}" data-bf="${k}">${he} <span class="cnt">${n}</span></a>`;
   }).join('');
-  const src = 'סקטורים לפי תעודות SPDR (XLK, XLF, XLV, XLE, XLI, XLY, XLP, XLU, XLB, XLRE, XLC). שלבים לפי גרף יומי וממוצע 150 יום (שיפוע = שינוי ב-20 ימי מסחר). 2a = פריצה במחזור גבוה (≥2× ממוצע 50 יום). מועמדות ל-Buy-Stop = שלב 1, מעל ממוצע 150 יום, בתוך ATR שבועי אחד מתחת להתנגדות. שלב 2 ריטסט = אחרי פריצה במחזור גבוה, חזרה אל הרמה שנפרצה (עד ATR שבועי אחד). ״קרוב״ = עד ATR שבועי אחד.';
   return `<section class="stsectors" aria-label="סקטורים">
     <div class="stsec-row">${tiles}</div>
     <div class="chips stboard-filters" role="tablist" aria-label="סינון לוח סקטורים">${filters}</div>
-    <div class="stsec-note small muted">${src}</div>
   </section>`;
 }
 

@@ -70,6 +70,8 @@ export const SORTS: [string, string][] = [['rs', 'RS מנספילד'], ['rr', 'R
 
 export interface UiState { tab: Tab; q: string; sort: string; pre: boolean; ready: boolean; conf: 'all' | 'med' | 'high'; near: boolean; starred?: boolean; rulesOpen?: boolean; lastT?: string }
 export const UI_DEF: UiState = { tab: 'bs', q: '', sort: 'rs', pre: false, ready: false, conf: 'all', near: false, starred: false };
+export const BOARD_NOTE = 'סקטורים לפי תעודות SPDR (XLK, XLF, XLV, XLE, XLI, XLY, XLP, XLU, XLB, XLRE, XLC). שלבים לפי גרף יומי וממוצע 150 יום (שיפוע = שינוי ב-20 ימי מסחר). 2a = פריצה במחזור גבוה (≥2× ממוצע 50 יום). מועמדות ל-Buy-Stop = שלב 1, מעל ממוצע 150 יום, בתוך ATR שבועי אחד מתחת להתנגדות. שלב 2 ריטסט = אחרי פריצה במחזור גבוה, חזרה אל הרמה שנפרצה (עד ATR שבועי אחד). ״קרוב״ = עד ATR שבועי אחד.';
+export interface StFilt { collapsed: boolean; summary: string }
 
 /** His edits on the stages page (public.stage_drawings): kind 'zone' = base ceiling / floor, 'long' = the trade bar. */
 export interface StDraw { id: string; ticker: string; kind: 'zone' | 'long' | 'line'; zone_top: number | null; zone_bottom: number | null; entry: number | null; stop: number | null; target: number | null; t_start: string | null; t_end: string | null; source: 'user'; status: 'active' | 'deleted'; meta?: Record<string, any> | null; updated_at?: string; created_at?: string }
@@ -320,7 +322,7 @@ export function rowHtml(r: StageRow, e: EffPlan | null, sel: boolean, hisZone = 
   return `<li class="row strow2${sel ? ' sel' : ''}" data-st="${esc(r.t)}">${cardInnerHtml(r, e, hisZone, watched)}</li>`;
 }
 
-export function listHtml(d: StagesDoc, ui: UiState, rows: StageRow[], edits: StEdits, maxRisk: number, limit: number, selT: string | null, watched?: { has(t: string): boolean }, boardHtml = ''): string {
+export function listHtml(d: StagesDoc, ui: UiState, rows: StageRow[], edits: StEdits, maxRisk: number, limit: number, selT: string | null, watched?: { has(t: string): boolean }, boardHtml = '', filt?: StFilt | null): string {
   const cnt = (t: Tab) => d.rows.filter((r) => inTab(r, t)).length;
   const ms = +(d.rules.max_stop_pct ?? 10);
   const shortRows = ui.tab === 'bs' ? filterRows(d.rows, { ...ui, tab: 'ss' }, edits, maxRisk, ms, watched) : [];
@@ -329,8 +331,17 @@ export function listHtml(d: StagesDoc, ui: UiState, rows: StageRow[], edits: StE
     ${shortRows.length ? `<div class="list stlist2">${shortRows.slice(0, limit).map((r) => `<div class="row strow2 stshortcard${r.t === selT ? ' sel' : ''}" data-stshort="${esc(r.t)}">${cardInnerHtml(r, effPlan(r, edits.get(r.t), maxRisk, ms, d.rules), !!edits.get(r.t)?.zone || !!edits.get(r.t)?.lines?.length, !!watched?.has(r.t))}</div>`).join('')}</div>`
       : `<div class="center muted stshortempty">${ui.starred ? 'אין מועמדות לשורט במעקב השבוע' : 'אין השבוע מניה שעוברת את כל הכללים ל-Sell-Stop'}</div>`}
   </section>` : '';
+  const collapsed = !!filt?.collapsed;
+  const sum = filt?.summary || 'פילטרים';
   return `<header class="top"><a id="stHome" class="ghost btnlike small" href="#/">→ Retest</a><div class="title">שלבי ויינשטיין <span class="muted small">${ddmm(d.week)}</span></div>
     <div class="hbtns"><button id="strulesBtn" class="ghost small">כללים</button></div></header>
+  <div class="stfilt ${collapsed ? 'is-collapsed' : 'is-open'}" id="stFilt">
+    <div class="stfilt-sum"${collapsed ? '' : ' hidden'}>
+      <button type="button" id="stFiltTog" class="stfilt-tog" aria-expanded="${!collapsed}">${esc(sum)} <span class="stfilt-chev">▾</span></button>
+      <button type="button" id="stFiltClear" class="ghost small stfilt-clear">נקה</button>
+    </div>
+    <div class="stfilt-body"${collapsed ? ' hidden' : ''}>
+      <div class="stfilt-toolbar"><button type="button" id="stFiltFold" class="ghost small">צמצם פילטרים ▴</button></div>
   ${boardHtml}
   <div class="sttabs">
       <div class="chips sttabs-stages" role="tablist" aria-label="סינון לפי שלב">${STAGE_TABS.map(([t, he]) => `<button class="chip ${ui.tab === t ? 'on' : ''}" data-tab="${t}">${he} <span class="cnt">${cnt(t)}</span></button>`).join('')}</div>
@@ -351,6 +362,8 @@ export function listHtml(d: StagesDoc, ui: UiState, rows: StageRow[], edits: StE
     </div>
     <div class="small muted" id="stcount">${rows.length} מניות · עודכן ${new Date(d.generated_at).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' })}</div>
     ${topDownHtml(d)}
+    </div>
+  </div>
     </div>
   </div>
   <div class="stresults">
@@ -445,6 +458,7 @@ export function rulesHtml(d: StagesDoc, maxRisk: number): string {
   const overH = R.overhead_d ?? R.overhead_w;
   const scr = Object.entries(d.screens).map(([k, u]) => `<a href="${esc(u.replace('v=152', 'v=111'))}" target="_blank" rel="noopener">${k}</a>`).join(' · ');
   return `<div class="strules">
+  <p class="stsec-note">${esc(BOARD_NOTE)}</p>
   <p><b>מקור:</b> <a href="https://traderlion.com/trading-strategies/stage-analysis/" target="_blank" rel="noopener">TraderLion Stage Analysis</a> + הגדרות שלך (27/11). זיהוי השלב ותוכנית ה-Buy-Stop / Sell-Stop (כניסה, סטופ Stef, יעד ו-R:R) הם על <b>גרף יומי + ממוצע 150 יום</b> (הסרטונים האחרונים של סטן ויינשטיין) ועל ממוצע 50 יום כמקבילה ל-10 שבועות. "קרוב" נשאר ATR שבועי אחד. Mansfield RS נשאר שבועי. אין שינוי בסורק הריטסט, באזורי המומחים או בשערים.</p>
   <h4>יקום (FinViz)</h4><p>NYSE + NASDAQ, מניות בלבד, מחיר &gt; $${R.hard_min_price}, מחזור יומי ממוצע &gt; 100K. ${scr}.</p>
   <h4>סיווג השלב — גרף יומי, ממוצע 150 יום (TraderLion / 27/11)</h4><ul>

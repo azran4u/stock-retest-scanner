@@ -459,8 +459,7 @@ button.gbtn { display: flex; align-items: center; justify-content: center; gap: 
 .st1 { background: rgba(41,98,255,.22); color: #8aa9ff; } .st2 { background: rgba(38,166,154,.22); color: #5fd4c6; }
 .st3 { background: rgba(255,152,0,.2); color: #ffb74d; } .st4 { background: rgba(239,83,80,.2); color: #ff8a87; }
 .conf-high { background: rgba(38,166,154,.18); color: #5fd4c6; } .conf-med { background: rgba(247,201,72,.18); color: var(--yellow); } .conf-low { background: var(--bg3); color: var(--mut); }
-.stfilters { padding: 8px 12px 6px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); border-bottom: 1px solid var(--bg2); }
-@media (min-width: 720px) { .stfilters { position: sticky; top: calc(53px + var(--safe-t)); z-index: 4; } }
+.stfilters { padding: 8px 12px 6px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); border-bottom: 0; position: static; max-height: none; }
 .stfilters .cnt { opacity: .75; font-size: 12px; margin-inline-start: 2px; }
 .strow { display: flex; gap: 8px; align-items: center; }
 .strow input { flex: 1; min-width: 0; }
@@ -507,35 +506,29 @@ header.top:has(.hbtns) { flex-wrap: wrap; row-gap: 4px; }
 .stchartwrap .atrw { left: auto; right: 0; top: auto; bottom: 0; width: 44px; height: 28px; background: rgba(19, 23, 34, .88); border-right: 0; border-bottom: 0; }
 .stside1 .list { padding: 6px 8px 40px; }
 .stside1 .row { margin-bottom: 6px; border: 1px solid var(--bg2); border-radius: 12px; background: rgba(30,34,45,.35); }
-.stside1 .stfilters, .stsplit .stfilters { position: static; }
-/* Stage 1-4 tabs stay visible; the results list (not the filter block) is the scroller.
-   ae74bb8 had set stfilters max-height:none, so wrapping tabs + market filled the
-   overflow:hidden split pane and the list shrank to 0. Grid (not a height:auto
-   flex parent) gives the filter block a definite cap so stfilters-more can scroll. */
+.stside1 .stfilters, .stsplit .stfilters { position: static; max-height: none; overflow: visible; padding-top: 0; }
 .sttabs .chips, .stfilters .chips { flex-wrap: wrap; overflow: visible; }
 .sttabs .chip, .stfilters .chip { flex: none; }
 .sttabs { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .sttabs-stages { padding-top: 0; }
 .stside1, .stsplit .side {
-  display: grid;
-  grid-template-rows: auto auto fit-content(28%) minmax(30vh, 1fr);
+  display: flex;
+  flex-direction: column;
   height: calc(100dvh - var(--pb, 0px));
   min-height: 0;
   overflow: hidden;
 }
+.stside1 > header.top, .stsplit .side > header.top {
+  flex: none; position: relative; top: auto; z-index: 5;
+}
 .stside1 .sttabs, .stsplit .side .sttabs { min-height: 0; overflow: visible; padding: 6px 12px 4px; background: var(--bg); }
 .stside1 .sttabs .chip, .stsplit .side .sttabs .chip { padding: 4px 9px; min-height: 32px; font-size: 13px; }
-.stside1 .stfilters, .stsplit .side .stfilters {
-  max-height: 28%; min-height: 0; overflow: hidden;
-  display: flex; flex-direction: column; padding-top: 0;
-}
 .stfilters-more {
-  flex: 1 1 0%; min-height: 0; overflow-y: auto;
-  -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: 8px;
+  overflow: visible; min-height: 0;
 }
 .stresults {
-  min-height: 0; overflow-y: auto;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
 }
 .stsplit .side .stresults .list, .stside1 .stresults .list {
@@ -657,10 +650,7 @@ a.badge.etfl { text-decoration: none; }
   .roilevels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Sector board (T-7): strip + daily minis + large daily chart. Keep the T-6 scroll grid intact. */
-.stside1, .stsplit .side {
-  grid-template-rows: auto auto auto fit-content(28%) minmax(30vh, 1fr);
-}
+/* Sector board (T-7): strip + daily minis + large daily chart. Filter chrome is the .stfilt block. */
 .stsectors { padding: 6px 10px 4px; background: var(--bg); flex: none; min-width: 0; }
 .stsec-row {
   display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start;
@@ -689,43 +679,7 @@ a.badge.etfl { text-decoration: none; }
 .st4.stbadge, .stbadge.st4 { background: rgba(239,83,80,.22); color: #ff8a87; }
 .stbadge.st2a { background: rgba(38,166,154,.28); color: #9be7c4; box-shadow: inset 0 0 0 1px rgba(155,231,196,.35); }
 .stboard-filters { flex-wrap: wrap; gap: 6px; margin-top: 6px; overflow: visible; }
-/* Desktop side panel (Eyal t456u, 2026-11-27): the T-6 grid caps later rows so
-   the sector strip + board filters can crush the stage chips and search to a few
-   pixels, and overflow:hidden then blocks the wheel. From 1200px up the whole
-   panel (strip, chips, tabs, list) scrolls with the wheel / trackpad. iPad and
-   phone keep the T-6 grid (results list is the scroller, stage 1-4 tabs stay pinned). */
-@media (min-width: 1200px) {
-  .stsplit .side {
-    display: flex;
-    flex-direction: column;
-    height: calc(100dvh - var(--pb, 0px));
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-  .stsplit .side > * { flex: none; min-height: auto; }
-  .stsplit .side .sttabs { min-height: auto; overflow: visible; }
-  .stsplit .side .stfilters {
-    max-height: min(40vh, 22rem);
-    min-height: 8rem;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-  .stsplit .side .stfilters-more {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .stsplit .side .stresults {
-    flex: none;
-    min-height: auto;
-    overflow: visible;
-  }
-  .stsplit .side .stresults .list { overflow: visible; }
-}
+/* Desktop matches phone / iPad: header + collapsible filter bar stay put, the list scrolls. */
 
 .stboard-filters .chip { flex: none; text-decoration: none; color: inherit; }
 .stsec-note { margin-top: 4px; overflow-wrap: anywhere; }
@@ -839,3 +793,21 @@ a.badge.etfl { text-decoration: none; }
 .enexcept { border-radius: 8px; padding: 4px 8px; background: rgba(38,166,154,.16); color: #7ee0d4; line-height: 1.45; }
 .badge.b-except4 { background: rgba(38,166,154,.22); color: #7ee0d4; font-weight: 600; white-space: normal; text-align: start; max-width: 100%; }
 .entbl tr.enex4 { background: rgba(38,166,154,.12); }
+
+/* Collapsible filter block (Eyal 2026-11-30): one compact sticky summary after a selection; no stacked sticky layers. */
+.stfilt { flex: none; min-height: 0; max-height: min(70dvh, calc(100dvh - var(--pb, 0px) - 11rem)); display: flex; flex-direction: column; background: var(--bg); border-bottom: 1px solid var(--bg2); z-index: 4; }
+.stfilt.is-collapsed { max-height: none; }
+.stfilt-sum { display: flex; align-items: center; gap: 8px; padding: 6px 10px; min-height: 40px; background: var(--bg); }
+.stfilt-tog {
+  flex: 1; min-width: 0; text-align: start; background: var(--bg2); color: var(--fg);
+  border: 1px solid var(--bg3); border-radius: 10px; padding: 6px 10px; font: inherit; font-weight: 600;
+  line-height: 1.35; cursor: pointer; overflow-wrap: anywhere;
+}
+.stfilt-chev { color: var(--mut); font-weight: 700; margin-inline-start: 4px; }
+.stfilt-clear { flex: none; }
+.stfilt-body { min-height: 0; overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.stfilt.is-collapsed .stfilt-body { display: none; }
+.stfilt-toolbar { display: flex; justify-content: flex-end; padding: 4px 10px 0; }
+.stsectors { flex: none; }
+.enside .stfilt, .enside1 .stfilt { flex: none; max-height: min(70dvh, calc(100dvh - var(--pb, 0px) - 11rem)); }
+.enside .stfilt.is-collapsed, .enside1 .stfilt.is-collapsed { max-height: none; }

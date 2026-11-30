@@ -30,6 +30,7 @@ export interface EntriesDoc {
 export type EnTab = 'long' | 'short' | 'missed' | 'near';
 export interface EnUi { tab: EnTab; lastT?: string | null; side?: 'all' | 'long' | 'short' }
 export const EN_UI_DEF: EnUi = { tab: 'long', lastT: null, side: 'all' };
+export interface EnFilt { collapsed: boolean; summary: string }
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const f = (x: unknown, d = 2) => (x == null || x === '' || Number.isNaN(+x!) ? '—' : (+x!).toFixed(d));
@@ -102,7 +103,7 @@ export function rowHtml(r: EnRow, sel: boolean): string {
   </li>`;
 }
 
-export function listHtml(d: EntriesDoc, ui: EnUi, rows: EnRow[], selT: string | null): string {
+export function listHtml(d: EntriesDoc, ui: EnUi, rows: EnRow[], selT: string | null, filt?: EnFilt | null): string {
   const cnt = (t: EnTab) => d.rows.filter((r) => tabOf(r) === t).length;
   const sideChips = ui.tab === 'near' ? `<div class="chips ensides">${(['all', 'long', 'short'] as const).map((s) => `<button class="chip ${(ui.side ?? 'all') === s ? 'on' : ''}" data-enside="${s}">${s === 'all' ? 'הכל' : s === 'long' ? 'לונג' : 'שורט'}</button>`).join('')}</div>` : '';
   const exN = (d.regime.long_except_sectors || []).map((x) => x.etf).join(', ');
@@ -110,9 +111,19 @@ export function listHtml(d: EntriesDoc, ui: EnUi, rows: EnRow[], selT: string | 
     : ('לונג כבוי — השוק בשלב ' + (d.regime.majority ?? '?') + (exN ? `, אלא בסקטור שלב 2 עם RS עולה (${exN})` : '') + '. מניות שעוברות הכל חוץ משער השוק: לשונית «קרובות / חסומות»'))
     : ui.tab === 'short' ? 'אין השבוע שורט שעובר את כל הכללים — ראה «קרובות / חסומות» לכללים שנכשלו'
       : ui.tab === 'missed' ? 'אין כניסות שהוחמצו' : 'אין מועמדות קרובות';
+  const collapsed = !!filt?.collapsed;
+  const sum = filt?.summary || 'מצב השוק';
   return `<header class="top"><a id="enHome" class="ghost btnlike small" href="#/">→ Retest</a><div class="title">כניסות לפי כללי סטף <span class="muted small">${ddmm(d.week)}</span></div>
     <div class="hbtns"><a class="ghost small btnlike" href="#/stages">שלבים</a><button id="enRulesBtn" class="ghost small">כללים</button></div></header>
+  <div class="stfilt enfilt ${collapsed ? 'is-collapsed' : 'is-open'}" id="enFilt">
+    <div class="stfilt-sum"${collapsed ? '' : ' hidden'}>
+      <button type="button" id="enFiltTog" class="stfilt-tog" aria-expanded="${!collapsed}">${esc(sum)} <span class="stfilt-chev">▾</span></button>
+    </div>
+    <div class="stfilt-body"${collapsed ? ' hidden' : ''}>
+      <div class="stfilt-toolbar"><button type="button" id="enFiltFold" class="ghost small">צמצם ▴</button></div>
   ${bannerHtml(d)}
+    </div>
+  </div>
   <div class="sttabs entabs"><div class="chips" role="tablist">${TABS.map(([t, he]) => `<button class="chip ${ui.tab === t ? 'on' : ''}" data-entab="${t}" role="tab" aria-selected="${ui.tab === t}">${he} <span class="cnt">${cnt(t)}</span></button>`).join('')}</div>${sideChips}
     <div class="small muted ensort">ממוין לפי מרחק לטריגר · <button class="ghost small" id="enCopyAll">📋 העתק ${rows.length}</button></div></div>
   <div class="stresults enresults">${rows.length ? `<ul class="list">${rows.map((r) => rowHtml(r, r.t === selT)).join('')}</ul>` : `<div class="center muted enempty">${esc(empty)}</div>`}
