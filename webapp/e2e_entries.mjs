@@ -32,6 +32,12 @@ const run = async (name, vp, wide) => {
   const ban = await page.locator('.enreg').innerText();
   ok(/SPY/.test(ban) && /QQQ/.test(ban) && /IWM/.test(ban), `${name}: banner shows SPY/QQQ/IWM stages (${ban.replace(/\s+/g, ' ')})`);
   ok(/Long (ON|OFF)/.test(ban) && /Short (ON|OFF)/.test(ban), `${name}: banner shows Long / Short ON/OFF`);
+  const exc = ED.regime.long_except_sectors || [];
+  if (exc.length) {
+    const exline = await page.locator('.enbanner .enexcept').innerText();
+    ok(exc.every((x) => exline.includes(x.etf)), `${name}: banner lists exception sectors ${exc.map((x) => x.etf).join(',')}: ${exline.replace(/\s+/g, ' ')}`);
+    ok(/חריג/.test(exline) && /RS עולה/.test(exline), `${name}: exception line explains stage-2 + rising RS`);
+  }
   const tabs = await page.$$eval('[data-entab]', (xs) => xs.map((x) => [x.dataset.entab, +(x.querySelector('.cnt')?.textContent || -1)]));
   ok(tabs.length === 4 && tabs.every(([t, n]) => n === CNT[t]), `${name}: 4 tabs with counts ${JSON.stringify(tabs)}`);
   await page.locator('.ensec summary').click();
@@ -127,6 +133,27 @@ const run = async (name, vp, wide) => {
   }
   await page.locator('[data-entab="near"]').click(); await page.waitForTimeout(500);
   if (ED.rows.some((r) => r.status === 'near' && r.gate_only)) ok(await page.locator('.badge.b-warn', { hasText: 'חסומה' }).count() > 0, `${name}: gate-only rows labelled blocked`);
+  if (ED.rows.some((r) => r.except4)) {
+    const nEx = await page.locator('.badge.b-except4').count();
+    ok(nEx > 0, `${name}: except4 rows show the market-exception badge (${nEx})`);
+    const exTxt = await page.locator('.badge.b-except4').first().innerText();
+    ok(/מותר: סקטור/.test(exTxt) && /RS עולה/.test(exTxt), `${name}: exception badge reason: ${exTxt.replace(/\s+/g, ' ')}`);
+  }
+  await page.locator('#enRulesBtn').click();
+  await page.waitForSelector('.enrules');
+  const rules = await page.locator('.enrules').innerText();
+  ok(/חריג/.test(rules) && /Mansfield/.test(rules) && /RS עולה/.test(rules), `${name}: rules text describes the stage-4 long exception`);
+  await page.locator('#enRulesClose').click();
+  await page.waitForTimeout(200);
+  if (!wide && (ED.regime.long_except_sectors || []).length) {
+    await page.evaluate(() => { const s = document.querySelector('#enSide'); if (s) s.scrollTop = 0; window.scrollTo(0, 0); });
+    const exT = ED.rows.find((r) => r.except4)?.t;
+    if (exT) {
+      await page.locator(`li[data-en="${exT}"]`).scrollIntoViewIfNeeded();
+      await page.waitForTimeout(200);
+    }
+    await page.screenshot({ path: `${OUT}/phone-except4.png` });
+  }
   // t459u: the side list (75 near cards) must scroll so the last card can be brought into view
   const nNear = await page.locator('li[data-en]').count();
   ok(nNear === CNT.near && nNear > 2, `${name}: near tab has ${nNear} cards (need more than two)`);

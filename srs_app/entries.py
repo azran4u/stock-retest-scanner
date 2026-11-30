@@ -9,9 +9,11 @@ Hooked into `python -m srs_app.stages` (build() -> write_entries) so the weekly 
 it current. Standalone recompute from the caches: `python -m srs_app.entries --offline [--publish]`.
 
 Rules (defaults where Eyal gave a range are in ENTRY_RULES and printed on the page):
- 1. Top-down: market regime = majority stage of SPY / QQQ / IWM. 4 (or 3) -> Long OFF, shorts only. 2 (or 1) -> Long ON,
-    Short OFF unless the stock's SPDR sector is in clear stage 4. Sector (SPDR) for a long: above the 150d with the SMA
-    rising (stage 2) or flat (late stage 1 / curling up); for a short: below a flat or falling 150d (stage 3 / 4).
+ 1. Top-down: market regime = majority stage of SPY / QQQ / IWM. 4 (or 3) -> Long OFF, shorts only, EXCEPT a long is
+    still allowed when the stock's SPDR sector is in stage 2 (above a rising 150d SMA) AND the sector's Mansfield RS
+    vs SPY (^GSPC) is rising (sign is reported; rising is the hard condition). 2 (or 1) -> Long ON, Short OFF unless
+    the stock's SPDR sector is in clear stage 4; in that case the existing sector rule is unchanged (above the 150d
+    with the SMA rising (stage 2) or flat (late stage 1 / curling up)). Short: below a flat or falling 150d (stage 3 / 4).
  2. Stock: long price >= $10 and avg $vol >= $15M; short price >= $20 and >= $20M. Earnings <= 10 trading days -> no new
     order. Mansfield RS: long > 0 and rising, short < 0 and falling.
  3. Triggers: type 1 = stage-1 base breakout (flat / up 150d, base >= 50 sessions), type 2 = stage-2 continuation base
@@ -103,8 +105,8 @@ def regime(market: Dict[str, Any]) -> Dict[str, Any]:
         maj = st.get("SPY")
     long_on = maj in (1, 2)
     short_on = maj in (3, 4)
-    he = {4: "מדדי השוק בשלב 4 — לונג כבוי לגמרי, מועמדות לשורט בלבד",
-          3: "מדדי השוק בשלב 3 — לונג כבוי (פסגה), שורט מותר",
+    he = {4: "מדדי השוק בשלב 4 — לונג כבוי, אלא בסקטור בשלב 2 (מעל ממוצע 150 עולה) עם RS עולה; שורט מותר",
+          3: "מדדי השוק בשלב 3 — לונג כבוי (פסגה), אלא בסקטור בשלב 2 עם RS עולה; שורט מותר",
           2: "מדדי השוק בשלב 2 — לונג פעיל, שורט כבוי (אלא בסקטור בשלב 4 מובהק)",
           1: "מדדי השוק בשלב 1 — לונג פעיל (מובילות), שורט כבוי (אלא בסקטור בשלב 4 מובהק)"}.get(maj, "שלב השוק לא ידוע")
     return {"indices": {k: {"stage": (market.get(k) or {}).get("stage"), "sub": (market.get(k) or {}).get("sub"),
@@ -115,9 +117,13 @@ def regime(market: Dict[str, Any]) -> Dict[str, Any]:
 
 def sector_side(e: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if not e:
-        return {"long_ok": None, "long_he": "אין נתוני סקטור", "short_ok": None, "short_he": "אין נתוני סקטור", "clear4": False}
+        return {"long_ok": None, "long_he": "אין נתוני סקטור", "short_ok": None, "short_he": "אין נתוני סקטור",
+                "clear4": False, "stage": None, "slope_cls": None, "above": None, "rs": None, "rs_up": None, "stage2": False}
     above = (e.get("close") or 0) > (e.get("ma30") or 0)
     sc, st = e.get("slope_cls"), e.get("stage")
+    rs, rs_up = e.get("rs"), e.get("rs_up")
+    # clear stage 2 per the engine: price above a rising 150d SMA and the official stage is 2 (Eyal 2026-11-30)
+    stage2 = bool(st == 2 and sc == "up" and above)
     long_ok = bool(above and (sc == "up" and st == 2 or sc == "flat" and st in (1, 2)))
     short_ok = bool((not above) and sc in ("flat", "down") and st in (3, 4))
     clear4 = bool(st == 4 and sc == "down" and not above)
@@ -126,7 +132,37 @@ def sector_side(e: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     base = f"שלב {st}, {pos} ל-150 יום, שיפוע {sl}"
     return {"long_ok": long_ok, "long_he": base + (" ✓" if long_ok else " — לונג דורש מעל ממוצע עולה (2) או שטוח/מתעגל (סוף 1)"),
             "short_ok": short_ok, "short_he": base + (" ✓" if short_ok else " — שורט דורש מתחת לממוצע שטוח/יורד (3/4)"),
-            "clear4": clear4}
+            "clear4": clear4, "stage": st, "slope_cls": sc, "above": above, "rs": rs, "rs_up": rs_up, "stage2": stage2}
+
+
+def long_mkt_gate(reg: Dict[str, Any], sec: Optional[Dict[str, Any]], etf: Optional[str] = None) -> Dict[str, Any]:
+    """Long market gate (Eyal 2026-11-30): when the regime is 1/2, longs are on. When it is 3/4 (Long OFF), a long is
+    still allowed only if the SPDR sector is in stage 2 (above a rising 150d) AND its Mansfield RS vs SPY is rising.
+    The RS sign is reported; rising is the hard condition. Short side is unchanged."""
+    maj = reg.get("majority")
+    etf = etf or "?"
+    if reg.get("long_on"):
+        return {"ok": True, "except4": False, "he": f"שוק: {reg['he']}", "en": f"market stage {maj}, longs on"}
+    sec = sec or {}
+    st, rs, rs_up = sec.get("stage"), sec.get("rs"), sec.get("rs_up")
+    stage2 = bool(sec.get("stage2"))
+    rs_s = f"{rs:+.1f}" if isinstance(rs, (int, float)) else "—"
+    rs_dir = "rising" if rs_up else ("falling" if rs_up is False else "unknown")
+    rs_dir_he = "עולה" if rs_up else ("יורד" if rs_up is False else "לא ידוע")
+    if stage2 and rs_up is True:
+        return {"ok": True, "except4": True,
+                "he": f"שוק בשלב {maj}, מותר: סקטור {etf} שלב 2, RS עולה ({rs_s})",
+                "en": f"market stage {maj}, allowed: sector {etf} stage 2, RS rising ({rs_s})"}
+    why_he, why_en = [], []
+    if not stage2:
+        why_he.append(f"סקטור {etf} שלב {st if st is not None else '?'} (נדרש שלב 2, מעל ממוצע 150 עולה)")
+        why_en.append(f"sector {etf} stage {st if st is not None else '?'} (need stage 2, above a rising 150D)")
+    if rs_up is not True:
+        why_he.append(f"RS {rs_dir_he} ({rs_s})")
+        why_en.append(f"sector RS {rs_dir} ({rs_s})")
+    return {"ok": False, "except4": False,
+            "he": f"שוק בשלב {maj} — לונג כבוי" + (": " + ", ".join(why_he) if why_he else ""),
+            "en": f"market stage {maj}, blocked: " + ", ".join(why_en)}
 
 
 # ---------------------------------------------------------------- anchors / levels
@@ -334,8 +370,10 @@ def evaluate(t: str, u: Dict[str, Any], d: pd.DataFrame, r: Dict[str, Any], ctx:
                 (warns if warn else fails).append({"k": key, "he": he, **({"gate": True} if gate else {})})
 
         # 1. top-down
+        mkt = None
         if long:
-            chk("mkt", bool(reg["long_on"]), f"שוק: {reg['he']}", gate=True)
+            mkt = long_mkt_gate(reg, sec, sec_etf)
+            chk("mkt", bool(mkt["ok"]), mkt["he"], gate=True)
             chk("sector", sec["long_ok"], f"סקטור {sec_etf or '?'}: {sec['long_he']}", gate=True)
         else:
             mk_ok = bool(reg["short_on"] or sec.get("clear4"))
@@ -428,6 +466,7 @@ def evaluate(t: str, u: Dict[str, Any], d: pd.DataFrame, r: Dict[str, Any], ctx:
             "t": t, "n": u.get("company") or t, "ex": u.get("exchange") or "", "sec": u.get("sector"), "ind": u.get("industry"),
             "sec_etf": sec_etf, "side": side, "type": typ, "type_he": TYPE_HE[typ], "variant": s["variant"], "status": status,
             "hot": bool(status == "ready" and dist <= R["hot_pct"]), "gate_only": gate_only, "tech": tech,
+            "except4": bool(mkt and mkt.get("except4")), "mkt_he": (mkt or {}).get("he"), "mkt_en": (mkt or {}).get("en"),
             "line": _f(line), "entry": _f(entry), "sl": _f(sl), "sl_pct": _f(sl_pct, 1), "sl_basis": basis, "anchor": _f(anchor),
             "target": _f(target), "target_src": tsrc, "rr": _f(rr), "levels": [_f(x) for x in levels],
             "dist_pct": _f(dist, 1), "beyond_pct": _f(beyond, 1),
@@ -530,14 +569,25 @@ def compute(doc: Dict[str, Any], hm: Dict[str, pd.DataFrame], uni_rows: Dict[str
         "near_short": cnt(lambda x: x["status"] == "near" and x["side"] == "short"),
         "blocked_gate_only": cnt(lambda x: x["status"] == "near" and x["gate_only"]),
         "blocked_long_mkt_only": cnt(lambda x: x["status"] == "near" and x["side"] == "long" and [f["k"] for f in x["fails"]] == ["mkt"]),
+        "long_except4": cnt(lambda x: x.get("except4") and x["side"] == "long"),
+        "long_except4_ready": cnt(lambda x: x.get("except4") and x["status"] == "ready"),
     }
     sector_tbl = []
     for e, v in secs.items():
         ssd = sec_side[e]
         sector_tbl.append({"etf": e, "name": v.get("name"), "stage": v.get("stage"), "slope_cls": v.get("slope_cls"),
                            "close": v.get("close"), "ma150": v.get("ma30"), "above": (v.get("close") or 0) > (v.get("ma30") or 0),
-                           **{k2: ssd[k2] for k2 in ("long_ok", "long_he", "short_ok", "short_he", "clear4")}})
+                           "rs": v.get("rs"), "rs_up": v.get("rs_up"),
+                           **{k2: ssd[k2] for k2 in ("long_ok", "long_he", "short_ok", "short_he", "clear4", "stage2")}})
     sector_tbl.sort(key=lambda x: x["etf"])
+    except_secs = []
+    if not reg["long_on"]:
+        for row in sector_tbl:
+            g = long_mkt_gate(reg, sec_side.get(row["etf"]) or sector_side(None), row["etf"])
+            if g["except4"]:
+                except_secs.append({"etf": row["etf"], "name": row.get("name"), "stage": row.get("stage"),
+                                    "rs": row.get("rs"), "rs_up": row.get("rs_up"), "he": g["he"], "en": g["en"]})
+    reg = {**reg, "long_except_sectors": except_secs}
     out = {"version": 1, "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
            "week": doc.get("week"), "today": today.isoformat(), "rules": R, "regime": reg, "sectors": sector_tbl,
            "stats": stats, "counts": counts, "rows": rows}

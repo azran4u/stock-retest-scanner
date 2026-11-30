@@ -84,3 +84,64 @@ def test_chase_is_missed_entry():
     x = rows[0]
     assert x["beyond_pct"] > 4
     assert x["status"] == "missed" and [f["k"] for f in x["fails"]] == ["chase"]
+
+
+def _sec(stage, slope, close, ma, rs=5.0, rs_up=True):
+    return E.sector_side({"stage": stage, "slope_cls": slope, "close": close, "ma30": ma, "rs": rs, "rs_up": rs_up})
+
+
+def _reg4():
+    return {"long_on": False, "short_on": True, "he": "מדדי השוק בשלב 4", "majority": 4}
+
+
+def test_long_mkt_exception_allowed():
+    # market stage 4, sector XLV clear stage 2 + RS rising (even if RS were slightly below 0, rising is the hard rule)
+    sec = _sec(2, "up", 184, 164, rs=14.8, rs_up=True)
+    assert sec["stage2"] and sec["long_ok"]
+    g = E.long_mkt_gate(_reg4(), sec, "XLV")
+    assert g["ok"] and g["except4"]
+    assert "allowed: sector XLV stage 2, RS rising" in g["en"]
+    assert "XLV" in g["he"] and "שלב 2" in g["he"] and "עולה" in g["he"]
+    # RS sign is reported
+    assert "+14.8" in g["en"] and "+14.8" in g["he"]
+    # a slightly negative but rising RS still passes the hard condition
+    g2 = E.long_mkt_gate(_reg4(), _sec(2, "up", 110, 100, rs=-0.4, rs_up=True), "XLV")
+    assert g2["ok"] and g2["except4"] and "-0.4" in g2["en"]
+
+
+def test_long_mkt_exception_blocked_sector_stage():
+    # late stage 1 (would pass the normal sector rule) is not enough in a stage-4 market
+    s1 = _sec(1, "flat", 101, 100, rs=3.2, rs_up=True)
+    assert s1["long_ok"] and not s1["stage2"]
+    g1 = E.long_mkt_gate(_reg4(), s1, "XLB")
+    assert not g1["ok"] and not g1["except4"]
+    assert "sector XLB stage 1" in g1["en"]
+    s3 = _sec(3, "flat", 120, 115, rs=2.5, rs_up=True)
+    g3 = E.long_mkt_gate(_reg4(), s3, "XLY")
+    assert not g3["ok"] and "sector XLY stage 3" in g3["en"]
+    # when the market is not stage 4, the existing late-1 sector rule still applies (gate does not use the exception)
+    g_on = E.long_mkt_gate({"long_on": True, "majority": 2, "he": "שלב 2"}, s1, "XLB")
+    assert g_on["ok"] and not g_on["except4"]
+
+
+def test_long_mkt_exception_blocked_rs_falling():
+    # XLE-like: clear stage 2 but Mansfield RS falling
+    sec = _sec(2, "up", 62, 60, rs=7.9, rs_up=False)
+    assert sec["stage2"] and sec["long_ok"]
+    g = E.long_mkt_gate(_reg4(), sec, "XLE")
+    assert not g["ok"] and not g["except4"]
+    assert "sector RS falling" in g["en"] and "+7.9" in g["en"]
+
+
+def test_long_exception_evaluates_ready():
+    up = list(np.linspace(40, 60, 300))
+    base = [60 + (i % 5) * 0.4 for i in range(40)]
+    d = _bars(up + base)
+    r = {"stage": 2, "slope_cls": "up", "rs": 5.0, "rs_up": True, "range": {}}
+    ctx = _ctx(long_on=False)
+    ctx["sec_etf"] = "XLV"
+    ctx["sector"] = _sec(2, "up", 184, 164, rs=14.8, rs_up=True)
+    rows = E.evaluate("TST", {"company": "Test", "exchange": "NYSE"}, d, r, ctx)
+    assert rows and "mkt" not in {f["k"] for f in rows[0]["fails"]}
+    assert rows[0]["except4"] and rows[0]["status"] == "ready"
+    assert "XLV" in (rows[0].get("mkt_en") or "")
